@@ -15,10 +15,9 @@
 ## 在 ComfyUI 中使用
 
 1. 在节点管理器搜索 `comfyui-sensenova-realita-t8`，确认发布者为 `t8star`，安装后重启。需要 NVIDIA CUDA、匹配的 PyTorch 和 torchvision，以及支持 VIDEO 的 ComfyUI。
-2. 在节点目录用 ComfyUI 的 Python 执行以下命令。先在 [Hugging Face](https://huggingface.co/t8star/Comfy-SenseNova-Realita) 申请模型访问，获批后登录。Q4_0 约需 41.12 GB 磁盘空间。
+2. 在节点目录用 ComfyUI 的 Python 执行以下命令。[Hugging Face 模型仓库](https://huggingface.co/t8star/Comfy-SenseNova-Realita) 支持直接下载，无需登录或申请。Q4_0 约需 41.12 GB 磁盘空间。
 
 ```shell
-hf auth login
 python install_models.py --source t8star --precision Q4_0
 ```
 

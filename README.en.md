@@ -15,10 +15,9 @@ Animate a reference image with speech and motion. Eight native nodes run inferen
 ## Quick start
 
 1. In ComfyUI Manager, search for `comfyui-sensenova-realita-t8` by `t8star`. Install it and restart ComfyUI. Use a VIDEO-capable ComfyUI build with an NVIDIA GPU and matching CUDA builds of PyTorch and torchvision.
-2. Request access on [Hugging Face](https://huggingface.co/t8star/Comfy-SenseNova-Realita). After approval, run these commands in the node directory using ComfyUI’s Python. Allow 41.12 GB of disk space for Q4_0.
+2. Download directly from [Hugging Face](https://huggingface.co/t8star/Comfy-SenseNova-Realita) without signing in or requesting access. Run the following command in the node directory using ComfyUI’s Python. Allow 41.12 GB of disk space for Q4_0.
 
 ```shell
-hf auth login
 python install_models.py --source t8star --precision Q4_0
 ```
 
