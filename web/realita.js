@@ -2,6 +2,7 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
 const generators = new Set(["RealitaTextAV", "RealitaDrivenVideo", "RealitaVoiceAV"]);
+const speedLabels = {auto:"自动加速", off:"原始推理", turbo:"极速（实验）"};
 const sessions = new Map();
 
 function findWidget(id) {
@@ -138,7 +139,10 @@ app.registerExtension({
             type: "output", subfolder: d.subfolder, filename: d.filename
           }));
         }
-        state.status.textContent = (d.message || "本次运行已结束") + (d.edits ? " · 已应用 " + d.edits + " 次修改" : "");
+        state.status.textContent = [d.message || "本次运行已结束", speedLabels[d.speed_mode],
+          Number.isFinite(d.first_preview_seconds) ? "首播 " + d.first_preview_seconds.toFixed(2) + " 秒" : "",
+          Number.isFinite(d.elapsed_seconds) ? "推理用时 " + d.elapsed_seconds.toFixed(2) + " 秒" : "",
+          d.edits ? "已应用 " + d.edits + " 次修改" : ""].filter(Boolean).join(" · ");
       }
     });
   }

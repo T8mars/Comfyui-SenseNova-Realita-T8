@@ -37,6 +37,28 @@ The installer writes to `ComfyUI/models/sensenova_realita/`. For existing weight
 
 </details>
 
+## Inference speed
+
+Select `speed_mode` in the model loader. Existing workflows default to `auto`. All modes preserve the input resolution, timeline, frame rate and four sampling steps.
+
+| Mode | Behavior |
+| --- | --- |
+| `auto` | Prioritizes matching the reference output. Reuses reference encodings, prefetches attention history and caches packed GGUF decoder weights when memory permits. Prefix exports stop once the requested video and audio are available. |
+| `turbo` | Experimental. Also tries batched tile decoding and cuDNN attention on supported GPUs. Both video and audio may differ at the same seed. |
+| `off` | Reference path. Existing GGUF and FP8 controls remain independent. |
+
+Start with `resident_gib=-1`. Use 0 to limit additional caching on smaller GPUs. The generation receipt lists the active optimizations in `acceleration`. Compare `elapsed_seconds` and `first_preview_seconds` with the same inputs, seed, VRAM budget and preview setting. The preview time is null when no preview is produced.
+
+For command-line use, clone the full GitHub repository. Run these commands from its root with Python 3.11 or later. Substitute your model and manifest paths, use fresh output directories and keep the same seed and memory budget.
+
+```shell
+python tools/run_samples.py --model models/SenseNova-Realita-V1.0 --manifest examples.json --precision Q4_0 --resident-gib -1 --speed-mode auto --out results/auto
+python tools/run_samples.py --model models/SenseNova-Realita-V1.0 --manifest examples.json --precision Q4_0 --resident-gib -1 --speed-mode off --out results/off
+python tools/compare_samples.py results/off results/auto --strict
+```
+
+Strict comparison checks every decoded RGB frame, stream timestamps and stereo audio samples. Results may vary across GPUs and dependency versions.
+
 ## Standalone Studio
 
 For a first installation, obtain the **full Windows bundle distributed separately by T8star**. Extract it and run `启动工作台.cmd`. Select or download weights in **模型与设置** (Models & settings), then click **快速试片** (Quick preview).

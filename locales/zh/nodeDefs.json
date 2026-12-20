@@ -7,7 +7,8 @@
       "model_directory": {"name": "自选基础模型目录"},
       "resident_gib": {"name": "DiT 常驻显存（GiB）", "tooltip": "-1 自动按当前空闲显存分配，0 逐块加载。提高预算可减少重复传输。"},
       "fast_weights": {"name": "GGUF 融合解码与权重预取"},
-      "fp8_gemm": {"name": "FP8 张量核矩阵乘（实验）", "tooltip": "使用 FP8 权重时生效。激活也会量化，可能改变生成结果。"}
+      "fp8_gemm": {"name": "FP8 张量核矩阵乘（实验）", "tooltip": "使用 FP8 权重时生效。激活也会量化，可能改变生成结果。"},
+      "speed_mode": {"name": "推理加速", "tooltip": "auto 自动加速，优先保持原有结果。off 原始推理，可用相同种子对照。turbo 实验极速，保留原分辨率和四步采样，画面和声音可能有变化。"}
     }
   },
   "RealitaMotionSegment": {

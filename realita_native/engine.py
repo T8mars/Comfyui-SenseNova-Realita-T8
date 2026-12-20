@@ -12,6 +12,7 @@ from PIL import Image
 from .data import H3Task, _audio_target_frames, _input_limit, _mapped_pcm, _resampled_blocks, build_segment_schedule, driving_sample_limit, resample_audio
 from .models.reference_image import prepare_reference_image
 from .scheduler import RenoiseScheduler
+from .speed import validate_speed_mode
 from .timeline import PRECISIONS, LiveCues, parse_timeline
 from .weights import find_quantized
 
@@ -121,7 +122,9 @@ class Engine:
     @torch.inference_mode()
     def render(self, root, precision, batch, destination, *, seed=42, output_frames=0,
                device="cuda", resident_gib=0, status=None, progress=None, interrupt=None,
-               preview=None, cues=None, fast_weights=True, prepare_device=None, fp8_gemm=False):
+               preview=None, cues=None, fast_weights=True, prepare_device=None, fp8_gemm=False,
+               speed_mode="auto"):
+        speed_mode = validate_speed_mode(speed_mode)
         from .local import LocalPipeline
         from .media import AVSink
         status = status or (lambda _: None)
@@ -150,6 +153,7 @@ class Engine:
                                            interrupt, fp8_gemm)
                 self.key = key
             self.model.interrupt = interrupt
+            self.model.set_speed_mode(speed_mode)
             transfers = [p.prefetch for p in self.model.placements if p.prefetch]
             previous_bytes = sum(p.used_bytes for p in transfers)
             cleanup.callback(setattr, self.model, "interrupt", None)
@@ -166,7 +170,8 @@ class Engine:
                 preview(path, count)
             sink = AVSink(destination, width, height, frames, publish if preview else None)
             try:
-                status(f"{precision} · 生成音视频")
+                mode_label = {"off": "原始推理", "auto": "自动加速", "turbo": "极速（实验）"}[speed_mode]
+                status(f"{precision} · {mode_label} · 生成音视频")
                 # Keep the reference RNG layout on ordinary clips. Long streams use
                 # a repeatable chunk-at-a-time sequence to bound initialization memory.
                 nlf, lh, lw, _ = prepared.geometry.tolist()
@@ -178,7 +183,16 @@ class Engine:
             except BaseException:
                 sink.close(False)
                 raise
+            if self.model.prefetched_kv_bytes:
+                self.model.acceleration.add("kv-prefetch")
+            if self.model.offloaded_kv_bytes:
+                self.model.acceleration.add("kv-offload")
             return {"path": str(destination), "precision": precision, "frames": frames,
+                    "speed_mode": speed_mode, "acceleration": sorted(self.model.acceleration),
+                    "kv_gpu_blocks": self.model.last_kv_gpu_blocks,
+                    "prefetched_kv_bytes": self.model.prefetched_kv_bytes,
+                    "offloaded_kv_bytes": self.model.offloaded_kv_bytes,
+                    "vae_packed_bytes": self.model.video_placement.source.packed_bytes,
                     "initial_free_bytes": self.model.initial_free, "resident_gib": self.model.budget,
                     "planned_frames": prepared.num_frames, "generated_frames": sink.decoded_frames,
                     "preview_warning": sink.preview_warning, "seed": int(seed),

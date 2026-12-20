@@ -237,7 +237,7 @@ class Workspace:
         base = Path(os.environ.get("REALITA_MODEL_HOME", self.home.parent / "models")).resolve()
         values = {"model_dir": str(base / "SenseNova-Realita-V1.0"),
                   "output_dir": str(self.home / "outputs"), "precision": "Auto", "resident_gib": -1,
-                  "fast_weights": True, "fp8_gemm": False}
+                  "fast_weights": True, "fp8_gemm": False, "speed_mode": "auto"}
         values.update((row["key"], json.loads(row["value"])) for row in db.execute("SELECT * FROM settings"))
         values.setdefault("download_dir", str(Path(values["model_dir"]).parent))
         return values
@@ -262,6 +262,7 @@ class Workspace:
         return revision+1
 
     def save_settings(self, values):
+        from realita_native.speed import validate_speed_mode
         from realita_native.timeline import PRECISIONS
         previous = values.get("previous")
         if "previous" in values and not isinstance(previous, dict):
@@ -275,6 +276,8 @@ class Workspace:
                 raise ValueError("优化开关须为 true 或 false")
         if "precision" in approved and approved["precision"] not in PRECISIONS:
             raise ValueError("无效精度")
+        if "speed_mode" in approved:
+            validate_speed_mode(approved["speed_mode"])
         if "resident_gib" in approved:
             budget = approved["resident_gib"]
             if type(budget) not in (int, float):
@@ -358,6 +361,7 @@ class Workspace:
             yield task
 
     def enqueue(self, tasks, *, media=None):
+        from realita_native.speed import validate_speed_mode
         from realita_native.timeline import PRECISIONS
         settings = self.settings()
         records = []
@@ -365,6 +369,7 @@ class Workspace:
             task["settings"] = dict(settings, **task.get("settings", {}))
             if task["settings"]["precision"] not in PRECISIONS:
                 raise ValueError("无效精度")
+            validate_speed_mode(task["settings"]["speed_mode"])
             key = uuid.uuid4().hex
             records.append((key, time.time(), "queued", json.dumps(task, ensure_ascii=False, allow_nan=False), "等待生成"))
         if not records:
@@ -388,6 +393,10 @@ class Workspace:
                 """SELECT id,created,started,status,message,done,total,output,elapsed,playable,saved_frames,
                           json_extract(input,'$.task') AS mode, json_extract(input,'$.width') AS width,
                           json_extract(input,'$.height') AS height, json_extract(input,'$.seed') AS seed,
+                          coalesce(json_extract(receipt,'$.speed_mode'),
+                                   json_extract(input,'$.settings.speed_mode')) AS speed_mode,
+                          json_extract(receipt,'$.elapsed_seconds') AS elapsed_seconds,
+                            json_extract(receipt,'$.first_preview_seconds') AS first_preview_seconds,
                           json_extract(input,'$.asset_names.reference_image') AS image_name,
                           json_extract(input,'$.preview') AS preview, json_extract(input,'$.sample_id') AS sample_id,
                           json_extract(input,'$.effective_frames') AS frames,
@@ -571,6 +580,7 @@ class Workspace:
             resident_gib=float(settings["resident_gib"]), cues=session["cues"], interrupt=check,
             fast_weights=settings.get("fast_weights", True),
             fp8_gemm=settings.get("fp8_gemm", False),
+            speed_mode=settings.get("speed_mode", "auto"),
             status=lambda text: None if session["stop"].is_set() else self.update(key,message=text),
             progress=lambda done,total: self.update(key,done=done,total=total,elapsed=time.monotonic()-start),
             preview=(lambda p,frames: self.update(key,playable=frames,elapsed=time.monotonic()-start))

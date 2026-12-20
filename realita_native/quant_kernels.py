@@ -19,6 +19,35 @@ if os.name == "nt" and hasattr(triton, "knobs"):
 
 
 @triton.jit
+def _h3_rope(x, cosine, sine, out, heads: tl.constexpr, GROUP: tl.constexpr):
+    # Each program owns an integral number of heads within a single token.
+    # The H3 embedding rotates channels 0..95 and passes 96..127 through.
+    row = tl.program_id(0)
+    group = tl.program_id(1)
+    lane = tl.arange(0, GROUP * 128)
+    col = lane % 128
+    idx = (row * heads + group * GROUP) * 128 + lane
+    original = tl.load(x + idx)
+    partner = tl.load(x + idx + tl.where(col < 48, 48, -48))
+    c = tl.load(cosine + row * 96 + col, mask=col < 96, other=1)
+    s = tl.load(sine + row * 96 + col, mask=col < 96, other=0)
+    # Match PyTorch's two separately rounded BF16 products, including when
+    # the final sum nearly cancels. A single FP32 FMA changes the trajectory.
+    left = (original.to(tl.float32) * c.to(tl.float32)).to(tl.bfloat16)
+    right = (partner.to(tl.float32) * s.to(tl.float32)).to(tl.bfloat16)
+    mixed = left.to(tl.float32) + tl.where(col < 48, -right.to(tl.float32), right.to(tl.float32))
+    tl.store(out + idx, tl.where(col < 96, mixed, original.to(tl.float32)))
+
+
+def h3_rope(x, cosine, sine):
+    _, tokens, heads, _ = x.shape
+    result = torch.empty_like(x, memory_format=torch.contiguous_format)
+    with torch.cuda.device(x.device):
+        _h3_rope[(tokens, heads // 8)](x, cosine, sine, result, heads, 8, enable_fp_fusion=False)
+    return result
+
+
+@triton.jit
 def _quantize_rows(x, quantized, scales, rows, width: tl.constexpr, BLOCK: tl.constexpr):
     row = tl.program_id(0)
     col = tl.arange(0, BLOCK)

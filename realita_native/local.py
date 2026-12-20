@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gc
+import hashlib
 from pathlib import Path
 
 import torch
@@ -17,6 +18,7 @@ from .models.text_encoder import PromptEncoder, TextEncoderRoot
 from .models.transformer import CausalTransformer
 from .models.vae import VAEHandler
 from .pipeline import REFERENCE_NOISE_AUGMENTATION, SenseNovaRealitaPipeline
+from .speed import validate_speed_mode
 from .weights import BlockPlacement, Checkpoint, find_quantized
 
 
@@ -164,6 +166,7 @@ class LocalPipeline(SenseNovaRealitaPipeline):
             self.placements.append(BlockPlacement(
                 vae, Checkpoint(root / "vae", quant["video_vae"], fast_weights=fast_weights), groups,
                 self.device, torch.float32, before_load=self.check_interrupt))
+            self.video_placement = self.placements[-1]
             handler.vae = vae.eval()
             handler.audio_vae = AutoencoderKLMiniMaxH3Audio.from_pretrained(
                 str(root / "audio_vae"), local_files_only=True, torch_dtype=torch.float32
@@ -183,8 +186,9 @@ class LocalPipeline(SenseNovaRealitaPipeline):
                 transformer, Checkpoint(root / "transformer_realita", quant["dit"], fast_weights=fast_weights), groups,
                 self.device, self.dtype, keep_bytes=None if resident_gib == -1 else int(resident_gib * 2**30),
                 before_load=self.check_interrupt,
-                fp8_gemm=fp8_gemm))
+                fp8_gemm=fp8_gemm, external_usage=self.external_usage))
             self.transformer = transformer.eval()
+            self.set_speed_mode("off")
         except BaseException:
             self.close()
             raise
@@ -192,6 +196,89 @@ class LocalPipeline(SenseNovaRealitaPipeline):
     def check_interrupt(self):
         if self.interrupt:
             self.interrupt()
+
+    def set_speed_mode(self, mode):
+        # Run-scoped controls and counters. Switching modes never changes the
+        # checkpoint or requires reloading the model between jobs.
+        self.speed_mode = validate_speed_mode(mode)
+        self.accelerate = mode != "off"
+        self.acceleration = set()
+        self.prefetched_kv_bytes = 0
+        self.offloaded_kv_bytes = 0
+        self.last_kv_gpu_blocks = None
+        self.prefetch_kv = False
+        self.transformer.speed_mode = mode
+        self.transformer.acceleration = self.acceleration
+        self.vae.tile_batch = 1
+        self.vae.compact_overlap = self.accelerate
+        self.vae.acceleration = self.acceleration
+        if not self.accelerate:
+            self._reference_image = None
+            self._reference_audio = None
+            source = self.video_placement.source
+            source.packed.clear()
+            source.packed_bytes = 0
+
+    def _encode_reference_images(self, images):
+        # Reference sampling has a fixed, independent generator. Retain only
+        # one CPU copy, indexed by prepared RGB pixels rather than a filename.
+        if not self.accelerate:
+            return super()._encode_reference_images(images)
+        key = image_key(images)
+        saved = self._reference_image
+        if saved is not None and saved[0] == key:
+            self.acceleration.add("reference-image")
+            return saved[1].to(self.device), list(saved[2])
+        rows, geometry = super()._encode_reference_images(images)
+        if rows.nbytes <= 16 << 20:
+            self._reference_image = (key, rows.detach().to("cpu", copy=True), tuple(geometry))
+        return rows, geometry
+
+    def _encode_reference_audio(self, batch):
+        # Driving audio is streamed independently and never enters this cache.
+        audio = batch.get("ref_audio_array")
+        if (not self.accelerate or not torch.is_tensor(audio) or audio.device.type != "cpu"
+                or audio.dtype != torch.float32 or not audio.is_contiguous() or audio.nbytes > 32 << 20):
+            return super()._encode_reference_audio(batch)
+        key = (tuple(audio.shape), hashlib.sha256(audio.detach().numpy()).digest())
+        saved = self._reference_audio
+        if saved is not None and saved[0] == key:
+            self.acceleration.add("reference-audio")
+            return saved[1].to(self.device)
+        rows = super()._encode_reference_audio(batch)
+        if rows.nbytes <= 16 << 20:
+            self._reference_audio = (key, rows.detach().to("cpu", copy=True))
+        return rows
+
+    def _cache_decoder(self, available):
+        """Cache packed video decoder weights once, across spatial tiles and clips."""
+        placement = self.video_placement
+        source = placement.source
+        if self.budget != -1 or not source.fast_weights or not source.gguf:
+            return 0
+        previous = source.packed_bytes
+        # The limit includes already cached weights. A smaller budget can
+        # occur if other models have started since the last video.
+        if previous > available:
+            source.packed.clear()
+            source.packed_bytes = 0
+        if not source.packed_bytes and available > 0:
+            # Never compete with the memory reserved for the live activations.
+            # Cache a bounded prefix on smaller cards. Never modify the mmap.
+            try:
+                for entries in placement.blocks:
+                    self.check_interrupt()
+                    source.cache_quantized(entries, self.device, min(available, 2 << 30))
+            except torch.OutOfMemoryError:
+                source.packed.clear()
+                source.packed_bytes = 0
+            except BaseException:
+                source.packed.clear()
+                source.packed_bytes = 0
+                raise
+        if source.packed_bytes:
+            self.acceleration.add("vae-packed")
+        return source.packed_bytes - previous
 
     def prepare_modulation(self, scheduler):
         # Precompute the fixed four-step tables with a single transfer of each
@@ -213,8 +300,9 @@ class LocalPipeline(SenseNovaRealitaPipeline):
 
     def kv_gpu_blocks(self, plan):
         # Leave room for block conversion, attention workspace and VAE decoding.
-        free, total = torch.cuda.mem_get_info(self.device)
-        free = max(0, free - self.external_usage)
+        # A persistent Studio or ComfyUI engine may share the board with
+        # different applications on each render. Refresh physical headroom.
+        free, total = device_memory(self.device)
         cfg = self.transformer.config
         chunk_rows = plan.rows_per_frame * self.config.attention.chunk_size
         fixed = sum(x.shape[0] for x in (plan.global_position_ids, plan.reference_position_ids))
@@ -223,13 +311,40 @@ class LocalPipeline(SenseNovaRealitaPipeline):
         rows = fixed + prompt + history * (chunk_rows + 64) + 64 * self.config.attention.audio_latest_chunk_num
         per_block = rows * cfg.num_attention_heads * cfg.attention_head_dim * 2 * self.dtype.itemsize
         reserve = min(8 * 2**30, total // 3)
-        return max(0, min(cfg.num_layers, (free - reserve) // max(1, per_block)))
+        self.prefetch_kv = False
+        if self.accelerate and self.budget != 0:
+            # Small decoder matrices can reuse split segments left over from
+            # text encoding. Only count whole segments for the large KV slabs.
+            stats = torch.cuda.memory_stats(self.device)
+            cached = (stats.get("reserved_bytes.all.current", 0)
+                      - stats.get("active_bytes.all.current", 0))
+            free = max(0, free + max(0, cached))
+            if free >= max(4 << 30, reserve * 3 // 4) + (512 << 20):
+                self.prefetch_kv = True
+                free -= 512 << 20
+            # At the standard H3 canvas on a 24 GiB board, the whole Q4
+            # decoder is only 1.27 GiB packed. Keep at least 6.5 GiB for
+            # activations after staging. Leave the larger KV reserve intact
+            # and keep the conservative limit for larger spatial/context sizes.
+            decoder_reserve = reserve
+            if (self.precision == "Q4_0" and self.budget == -1 and total >= 22 << 30
+                    and self.initial_free >= 21 << 30 and plan.rows_per_frame <= 1024
+                    and per_block <= 768 << 20):
+                decoder_reserve = 13 << 29
+            limit = max(0, free + self.video_placement.source.packed_bytes - decoder_reserve)
+            free -= self._cache_decoder(limit)
+            if self.speed_mode == "turbo" and free >= 6 * 2**30:
+                self.vae.tile_batch = 4
+            free -= stats.get("inactive_split_bytes.all.current", 0)
+        self.last_kv_gpu_blocks = max(0, min(cfg.num_layers, (free - reserve) // max(1, per_block)))
+        return self.last_kv_gpu_blocks
 
     def close(self):
+        self._reference_image = self._reference_audio = None
         for placement in self.placements:
             placement.close()
         self.placements.clear()
-        for name in ("transformer", "vae", "prompt_encoder"):
+        for name in ("transformer", "vae", "prompt_encoder", "video_placement"):
             if hasattr(self, name):
                 delattr(self, name)
         gc.collect()

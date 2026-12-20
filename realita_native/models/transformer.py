@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import wraps
+import logging
+import os
 from typing import Literal
 
 import torch
@@ -34,6 +36,57 @@ class StreamingAttentionLayout:
     cache: KVCache
     chunk_index: int | None = None
     valid_query_length: int | None = None
+    acceleration: set | None = None
+    speed_mode: str = "off"
+
+
+_rope_unavailable = set()
+_cudnn_unavailable = set()
+
+
+def _attention(q, k, v, layout):
+    # cuDNN is opt-in: it computes the same dense, unmasked BF16 attention,
+    # but reduction order differs. Avoid changing process-wide SDPA flags in
+    # ComfyUI, which can have other models executing on another thread.
+    if (layout is not None and layout.speed_mode == "turbo" and layout.chunk_index is not None
+            and q.is_cuda and q.dtype == torch.bfloat16 and q.shape[-2] >= 512
+            and q.shape[-1] == 128 and q.device not in _cudnn_unavailable
+            and torch.cuda.get_device_capability(q.device)[0] >= 10
+            and torch.backends.cudnn.enabled and not torch.are_deterministic_algorithms_enabled()):
+        try:
+            op = torch.ops.aten._scaled_dot_product_cudnn_attention.default
+            output = op(q, k, v, None, False)[0]
+            if layout.acceleration is not None:
+                layout.acceleration.add("cudnn-attention")
+            return output
+        except torch.OutOfMemoryError:
+            raise
+        except (AttributeError, TypeError, RuntimeError) as error:
+            _cudnn_unavailable.add(q.device)
+            logging.getLogger(__name__).warning("Using default attention on %s: %s", q.device, error)
+    return F.scaled_dot_product_attention(q, k, v)
+
+
+def _rotate(x, cosine, sine, acceleration):
+    if (acceleration is not None and x.is_cuda and x.dtype == torch.bfloat16
+            and x.ndim == 4 and x.shape[0] == 1 and x.shape[1] > 0
+            and x.shape[2:] == (56, 128) and x.is_contiguous()
+            and cosine.shape == sine.shape == (x.shape[1], 96)
+            and cosine.dtype == sine.dtype == x.dtype
+            and cosine.is_contiguous() and sine.is_contiguous()
+            and x.device == cosine.device == sine.device
+            and x.device not in _rope_unavailable and os.getenv("REALITA_TRITON", "1") != "0"):
+        try:
+            from ..quant_kernels import h3_rope
+            result = h3_rope(x, cosine, sine)
+            acceleration.add("triton-rope")
+            return result
+        except torch.OutOfMemoryError:
+            raise
+        except Exception as error:
+            _rope_unavailable.add(x.device)
+            logging.getLogger(__name__).warning("Using PyTorch RoPE on %s: %s", x.device, error)
+    return _apply_rotary_emb(x, cosine, sine)
 
 
 def _apply_rotary_emb(
@@ -95,11 +148,11 @@ class StreamingAttentionProcessor:
                 key = key[:, :valid]
                 value = value[:, :valid]
             query_rope = tuple(component[-query.shape[1] :] for component in rotary_emb)
-            query = _apply_rotary_emb(query, *query_rope)
+            query = _rotate(query, *query_rope, attention_mask.acceleration)
             key, value, _, _ = attention_mask.cache.get_and_update_kv_cache(
                 key, value, block_idx=self.block_index
             )
-            key = _apply_rotary_emb(key, *rotary_emb)
+            key = _rotate(key, *rotary_emb, attention_mask.acceleration)
         elif rotary_emb is not None:
             query = _apply_rotary_emb(query, *rotary_emb)
             key = _apply_rotary_emb(key, *rotary_emb)
@@ -114,8 +167,8 @@ class StreamingAttentionProcessor:
         if FA3 is not None and query.is_cuda and torch.cuda.get_device_capability(query.device)[0] == 9:
             output = FA3.flash_attn_func(query, key, value)
         else:
-            output = F.scaled_dot_product_attention(
-                query.transpose(1, 2), key.transpose(1, 2), value.transpose(1, 2)
+            output = _attention(
+                query.transpose(1, 2), key.transpose(1, 2), value.transpose(1, 2), attention_mask
             ).transpose(1, 2)
         if padding:
             output = F.pad(output, (0, 0, 0, 0, 0, padding))
@@ -257,6 +310,11 @@ class CausalTransformer(DiffusersMiniMaxH3Transformer):
             timestep_indices = F.pad(timestep_indices, (0, padding))
 
         rotary_emb = self.rope(key_position_ids)
+        speed_mode = getattr(self, "speed_mode", "off") if not RUNTIME.sequence_parallel else "off"
+        acceleration = getattr(self, "acceleration", None) if speed_mode != "off" else None
+        if acceleration is not None and packed.dtype == torch.bfloat16:
+            # The same position table is consumed by every transformer block.
+            rotary_emb = tuple(part.to(packed.dtype) for part in rotary_emb)
         temb = self.time_embedder(
             self.time_proj(timestep).to(self.time_embedder.linear_1.weight.dtype)
         )
@@ -269,6 +327,8 @@ class CausalTransformer(DiffusersMiniMaxH3Transformer):
             cache=kv_cache,
             chunk_index=chunk_index,
             valid_query_length=sequence_length,
+            acceleration=acceleration,
+            speed_mode=speed_mode,
         )
         step_key = tuple(timestep.detach().cpu().tolist()) if getattr(self, "cache_modulation", False) else None
         for block in self.transformer_blocks:

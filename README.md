@@ -37,6 +37,28 @@ python -m pip install -r requirements.txt
 
 </details>
 
+## 推理加速
+
+在模型加载节点选择 `speed_mode`。已有工作流缺省为 `auto`。三档都保留输入分辨率、帧率、时间线与四步采样。
+
+| 选项 | 行为 |
+| --- | --- |
+| `auto` | 优先保持原有结果。按显存余量预取历史数据、缓存 GGUF 解码权重，复用相同素材的参考编码。只导出开头时，音画齐备即可结束。 |
+| `turbo` | 实验选项。额外尝试同尺寸图块批量解码和 cuDNN 注意力。相同种子的画面和声音也可能变化。 |
+| `off` | 对照路径。保留原有 GGUF 融合解码与 FP8 选项。 |
+
+建议先用 `resident_gib=-1`。显存不足时设为 0，可减少额外缓存。不同显卡和依赖版本可用的优化不同。生成节点返回的 JSON 中，`acceleration` 列出实际使用的优化，`elapsed_seconds` 和 `first_preview_seconds` 分别记录推理总耗时和首次有声预览耗时。关闭预览时后者为空。
+
+从 GitHub 克隆完整仓库后，也可在仓库根目录使用命令行。将示例中的模型目录和清单路径换成本机路径，使用新的输出目录。对照测试请保持显存预算、种子和素材一致。以下命令使用 Python 3.11 或更高版本。
+
+```shell
+python tools/run_samples.py --model models/SenseNova-Realita-V1.0 --manifest examples.json --precision Q4_0 --resident-gib -1 --speed-mode auto --out results/auto
+python tools/run_samples.py --model models/SenseNova-Realita-V1.0 --manifest examples.json --precision Q4_0 --resident-gib -1 --speed-mode off --out results/off
+python tools/compare_samples.py results/off results/auto --strict
+```
+
+严格对比会逐帧检查 RGB 像素、时间戳和双声道音频采样。跨显卡或依赖版本时，结果可能有差异。
+
 ## 独立工作台
 
 首次使用请获取 **T8star 单独分发的完整 Windows 整合包**，完整解压后双击「启动工作台.cmd」。在「模型与设置」选择已有模型或下载权重，再点「快速试片」。

@@ -13,7 +13,7 @@
       ],
       "size": [
         375,
-        185
+        215
       ],
       "flags": {},
       "order": 0,
@@ -31,7 +31,7 @@
       "properties": {
         "Node name for S&R": "RealitaModel",
         "cnr_id": "comfyui-sensenova-realita-t8",
-        "ver": "1.0.0"
+        "ver": "1.1.0"
       },
       "widgets_values": [
         "自动发现",
@@ -39,7 +39,8 @@
         "",
         -1,
         true,
-        false
+        false,
+        "auto"
       ]
     },
     {
@@ -47,7 +48,7 @@
       "type": "LoadImage",
       "pos": [
         30,
-        235
+        305
       ],
       "size": [
         375,
@@ -112,7 +113,7 @@
       "properties": {
         "Node name for S&R": "RealitaMotionSegment",
         "cnr_id": "comfyui-sensenova-realita-t8",
-        "ver": "1.0.0"
+        "ver": "1.1.0"
       },
       "widgets_values": [
         "[Shot 1] Static Shot. A vertical close-up frames <Subject 1> in a red sleeveless top against a dark background. <Subject 1> slowly gestures to the side with her open left hand as if pointing out a place, with a serious, focused expression, looking at the camera. <Subject 1> (S1) speaks in the voice of <Audio 1>: <d>[English] Firmly that you will Of course you must make it up firmly</d>",
@@ -124,7 +125,7 @@
       "type": "LoadAudio",
       "pos": [
         30,
-        590
+        670
       ],
       "size": [
         375,
@@ -203,7 +204,7 @@
       "properties": {
         "Node name for S&R": "RealitaDrivenVideo",
         "cnr_id": "comfyui-sensenova-realita-t8",
-        "ver": "1.0.0"
+        "ver": "1.1.0"
       },
       "widgets_values": [
         "subject_definitions:\n<Picture 1> serves as the visual and shot-planning reference for [Shot 1], establishing Vertical close-up with subject near center and camera near face height. A dark background and strong directional light illuminate one side of her face, shoulder and raised arm.; it is not a literal video frame.\n<Subject 1> is defined as the person in <Picture 1>: She faces near the camera with dark hair swept back and much of her face in shadow. A red sleeveless top and a fine gold necklace with a V-shaped pendant. Her left arm is raised overhead and her left hand rests on her hair; the other hand is outside the frame. No held prop is visible.\n<Audio 1> is the complete source audio reused 1:1 as the target video's complete final audio track; it is a real human reading in English with a mid-high-pitched voice.\n\nsummary:\n[reference generation + audio reuse] A vertical close-up frames <Subject 1> in a red sleeveless top against a dark background. <Subject 1> speaks in the fixed composition, with <Picture 1> directing visual staging and composition while maintaining the unchanged 1:1 playback of <Audio 1>.\n\nretention_analysis:\n<Picture 1> (shot-planning reference for [Shot 1]): fully_preserved - the framing, subject placement, background and lighting remain consistent; it is not a literal frame.\n<Subject 1> (appears in [Shot 1]): fully_preserved - facial identity, hair, outfit and accessories remain consistent.\n<Audio 1>: fully_copy - the entire source signal, including its layers, order, and timing, is the complete unchanged final track, with no sound added, removed, replaced, or redesigned.\n\ndetailed_description:\n[Shot 1] Static Shot. Vertical close-up with subject near center and camera near face height. She faces near the camera with dark hair swept back and much of her face in shadow. A red sleeveless top and a fine gold necklace with a V-shaped pendant. Her left arm is raised overhead and her left hand rests on her hair; the other hand is outside the frame. A dark background and strong directional light illuminate one side of her face, shoulder and raised arm.\n\noverall_soundscape:\nThe complete synchronized target soundtrack is kept unchanged as the final audio track, preserving the entire original signal with no added, removed, or redesigned sound.\n\nnon_diegetic_music:\nN/A",

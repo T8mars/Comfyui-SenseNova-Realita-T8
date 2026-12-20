@@ -19,11 +19,12 @@ from tqdm import tqdm
 from .config import InferenceConfig
 from .data import H3Task
 from .distributed.runtime import RUNTIME, shard_module
+from .media import AVSink
 from .models import REALITA_TRANSFORMER_SUBFOLDER
 from .models.kv_cache import KVCache
 from .models.text_encoder import PromptEncoder
 from .models.transformer import CausalTransformer
-from .models.vae import CausalAudioEncoder, VAEHandler
+from .models.vae import AudioDecoder, CausalAudioEncoder, VAEHandler
 from .packing import (
     PIXEL_MEAN,
     PIXEL_STD,
@@ -498,46 +499,63 @@ class SenseNovaRealitaPipeline:
         blocks = torch.split(prepared.prompt_embeds, lengths, dim=1)
         empty_prompt = blocks[0][:, :0]
         gpu_blocks = self.kv_gpu_blocks(plan) if hasattr(self, "kv_gpu_blocks") else None
-        cache = KVCache(num_blocks=len(self.transformer.transformer_blocks), plan=plan, gpu_blocks=gpu_blocks)
-        generator = torch.Generator(self.device).manual_seed(seed)
-        noise, condition_video = self._noise_state(prepared, generator, chunk_noise)
-        scheduler.set_timesteps(self.config.num_inference_steps, self.device)
-        if hasattr(self, "prepare_modulation"):
-            self.prepare_modulation(scheduler)
+        accelerated = getattr(self, "accelerate", False) and RUNTIME.world_size == 1
+        streaming = accelerated and isinstance(sink, AVSink)
+        prefix = streaming and sink.limit < prepared.num_frames
+        acceleration = getattr(self, "acceleration", None)
+        cache = KVCache(num_blocks=len(self.transformer.transformer_blocks), plan=plan, gpu_blocks=gpu_blocks,
+                        **({"prefetch": True} if accelerated and getattr(self, "prefetch_kv", False) else {}))
+        progress_bar = None
 
-        self._prefill(
-            cache,
-            plan.global_layout(),
-            entry_key=GLOBAL_KEY,
-            prefix_keys=(),
-            prompt_embeds=blocks[0],
-        )
-        self._prefill(
-            cache,
-            plan.reference_layout(),
-            entry_key=REFERENCE_KEY,
-            prefix_keys=(GLOBAL_KEY,),
-            prompt_embeds=empty_prompt,
-            video=condition_video,
-            audio=prepared.reference_audio,
-        )
-        cache.finalize_condition()
-
-        use_clean_audio = prepared.task == H3Task.refa2v
-        if use_clean_audio != bool(prepared.target_audio.numel()):
-            raise ValueError("only RefA2V accepts target audio")
-        audio_encoder = (
-            CausalAudioEncoder(self.vae.audio_vae, prepared.target_audio)
-            if use_clean_audio
-            else None
-        )
-        total_audio = plan.num_audio_latents
-        video_outputs = []
-        audio_outputs = []
-        active_segment = None
-        progress_bar = tqdm(total=plan.num_chunks, disable=not RUNTIME.is_main, desc="generating")
+        def commit_chunk(index, state):
+            clean_sigma = H3Sigma(
+                torch.zeros(1, device=self.device),
+                torch.zeros(1, device=self.device),
+            )
+            self._forward_chunk(
+                cache, plan, state, clean_sigma, index,
+                clean=True, empty_prompt=empty_prompt,
+            )
+            cache.finish_chunk(index)
 
         try:
+            generator = torch.Generator(self.device).manual_seed(seed)
+            noise, condition_video = self._noise_state(prepared, generator, chunk_noise)
+            scheduler.set_timesteps(self.config.num_inference_steps, self.device)
+            if hasattr(self, "prepare_modulation"):
+                self.prepare_modulation(scheduler)
+
+            self._prefill(
+                cache,
+                plan.global_layout(),
+                entry_key=GLOBAL_KEY,
+                prefix_keys=(),
+                prompt_embeds=blocks[0],
+            )
+            self._prefill(
+                cache,
+                plan.reference_layout(),
+                entry_key=REFERENCE_KEY,
+                prefix_keys=(GLOBAL_KEY,),
+                prompt_embeds=empty_prompt,
+                video=condition_video,
+                audio=prepared.reference_audio,
+            )
+            cache.finalize_condition()
+
+            use_clean_audio = prepared.task == H3Task.refa2v
+            if use_clean_audio != bool(prepared.target_audio.numel()):
+                raise ValueError("only RefA2V accepts target audio")
+            audio_encoder = (
+                CausalAudioEncoder(self.vae.audio_vae, prepared.target_audio)
+                if use_clean_audio
+                else None
+            )
+            total_audio = plan.num_audio_latents
+            video_outputs = []
+            audio_outputs = []
+            active_segment = None
+            progress_bar = tqdm(total=plan.num_chunks, disable=not RUNTIME.is_main, desc="generating")
             output_decoders = None
             if RUNTIME.is_main:
                 output_decoders = (
@@ -639,31 +657,48 @@ class SenseNovaRealitaPipeline:
                     if use_clean_audio:
                         state = H3State(state.video, audio_state)
 
-                # Only subsequent chunks consume a clean KV commit.
-                if chunk_index + 1 < plan.num_chunks:
-                    clean_sigma = H3Sigma(
-                        torch.zeros(1, device=self.device),
-                        torch.zeros(1, device=self.device),
-                    )
-                    self._forward_chunk(
-                        cache, plan, state, clean_sigma, chunk_index,
-                        clean=True, empty_prompt=empty_prompt,
-                    )
-                    cache.finish_chunk(chunk_index)
-                else:
+                # A prefix can end before the plan. In that case defer the KV
+                # commit until the sink confirms another chunk is necessary.
+                has_next = chunk_index + 1 < plan.num_chunks
+                first_preview = streaming and sink.preview is not None and not sink.writer.frames
+                defer_commit = prefix or first_preview
+                if not has_next:
                     cache.clear()
+                elif not defer_commit:
+                    commit_chunk(chunk_index, state)
                 if output_decoders is not None:
                     video_decoder, audio_decoder = output_decoders
-                    frames = video_decoder.push(state.video)
+                    # Audio can lag the video by more than a whole window.
+                    # Keep denoising both modalities, but decode no extra RGB.
+                    if prefix and sink.decoded_frames >= sink.limit:
+                        frames = []
+                        if acceleration is not None:
+                            acceleration.add("prefix-stop")
+                    else:
+                        frames = video_decoder.push(state.video)
                     sounds = audio_decoder.push(state.audio)
                     if sink is not None:
                         sink.push(frames, sounds)
+                        if (streaming and has_next and not sink.complete and isinstance(audio_decoder, AudioDecoder)
+                                and (sink.decoded_frames >= sink.limit or (first_preview and sink.video))):
+                            _, next_audio = plan.chunk_slices(chunk_index + 1)
+                            tail = audio_decoder.decode_ahead(sink.decoded_sample_limit, next_audio.stop)
+                            if tail is not None:
+                                sink.push([], [tail])
+                                if acceleration is not None:
+                                    acceleration.add("audio-tail" if sink.complete else "early-preview")
+                        del frames, sounds
                     else:
                         video_outputs.extend(frame.cpu() for frame in frames)
                         audio_outputs.extend(audio.cpu() for _, audio in sounds)
                 # Preserve the original plan, conditioning and RNG layout. Stop
                 # only after the requested prefix has both audio and video.
                 complete = sink is not None and RUNTIME.world_size == 1 and sink.complete
+                if defer_commit and has_next:
+                    if not complete:
+                        commit_chunk(chunk_index, state)
+                    elif acceleration is not None:
+                        acceleration.add("prefix-stop")
                 if complete:
                     progress_bar.total = chunk_index + 1
                 progress_bar.update()
@@ -676,7 +711,8 @@ class SenseNovaRealitaPipeline:
                 return None
             video_decoder, audio_decoder = output_decoders
             if sink is not None:
-                sink.push([video_decoder.finish()], [audio_decoder.finish()])
+                frames = [] if prefix and sink.decoded_frames >= sink.limit else [video_decoder.finish()]
+                sink.push(frames, [audio_decoder.finish()])
                 return None
             video_outputs.append(video_decoder.finish().cpu())
             _, audio_tail = audio_decoder.finish()
@@ -686,5 +722,8 @@ class SenseNovaRealitaPipeline:
                 torch.cat(audio_outputs, dim=-1),
             )
         finally:
+            self.prefetched_kv_bytes = getattr(cache, "prefetched_bytes", 0)
+            self.offloaded_kv_bytes = getattr(cache, "offloaded_bytes", 0)
             cache.clear()
-            progress_bar.close()
+            if progress_bar is not None:
+                progress_bar.close()

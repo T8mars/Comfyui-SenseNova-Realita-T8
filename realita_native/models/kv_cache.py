@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 import torch
 
+from ..distributed.runtime import RUNTIME
 from ..streaming import audio_chunk_key
+from .kv_transfer import KVTransfer
 
 if TYPE_CHECKING:
     from ..streaming import CacheKey, StreamingPlan
@@ -18,7 +21,9 @@ class KVCache:
     Run attention calls sequentially.
     """
 
-    def __init__(self, *, num_blocks: int, plan: "StreamingPlan", gpu_blocks: int | None = None) -> None:
+    def __init__(
+        self, *, num_blocks: int, plan: "StreamingPlan", gpu_blocks: int | None = None, prefetch: bool = False
+    ) -> None:
         self.plan = plan
         self.num_blocks = num_blocks
         self.gpu_blocks = num_blocks if gpu_blocks is None else gpu_blocks
@@ -30,6 +35,11 @@ class KVCache:
         self._persist = False
         self._key_workspace: torch.Tensor | None = None
         self._value_workspace: torch.Tensor | None = None
+        self._prefetch = (prefetch and self.gpu_blocks < num_blocks and RUNTIME.world_size == 1
+                          and not RUNTIME.sequence_parallel)
+        self._transfer: KVTransfer | None = None
+        self.prefetched_bytes = 0
+        self.offloaded_bytes = 0
 
     def prepare(
         self,
@@ -48,6 +58,11 @@ class KVCache:
         missing = [key for key in prefix_keys if key not in self._buffers[0]]
         if missing:
             raise RuntimeError(f"cache prefix is missing entries: {missing}")
+        # A partially visited stack must never leak a prefix into the next pass.
+        if self._transfer is not None:
+            self._transfer.flush()
+            if self._transfer.pending is not None:
+                self._take_prefetch(None)
         if persist:
             if is_prompt:
                 for block in self._buffers:
@@ -98,19 +113,25 @@ class KVCache:
         if self._entry_key is None:
             raise RuntimeError("cache was not prepared")
         block = self._buffers[block_idx]
-        prefix_key = [block[item][0] for item in self._prefix_keys]
-        prefix_value = [block[item][1] for item in self._prefix_keys]
-        start = sum(item.shape[1] for item in prefix_key)
-
-        # Copy workspace-backed inputs before reusing either workspace, so a
-        # stored slice holds only its own allocation.
+        # Queue the write before waiting for the incoming prefix. The current
+        # entry is never part of its own prefix, so both DMAs can overlap.
         stable_key = self._independent_input(key)
         stable_value = self._independent_input(value)
         if self._persist:
             if block_idx < self.gpu_blocks:
                 block[self._entry_key] = (stable_key.detach(), stable_value.detach())
             else:
-                block[self._entry_key] = (stable_key.detach().cpu(), stable_value.detach().cpu())
+                block[self._entry_key] = self._offload(stable_key, stable_value)
+
+        pair = self._take_prefetch(block_idx) if self._transfer is not None else None
+        if pair is None:
+            prefix_key = [block[item][0] for item in self._prefix_keys]
+            prefix_value = [block[item][1] for item in self._prefix_keys]
+        else:
+            prefix_key, prefix_value = [pair[0]], [pair[1]]
+            self.prefetched_bytes += pair.nbytes
+        start = sum(item.shape[1] for item in prefix_key)
+
         end = start + key.shape[1]
         if not self._prefix_keys:
             return key, value, start, end
@@ -120,7 +141,51 @@ class KVCache:
         self._value_workspace, joined_value = self._concatenate(
             [*prefix_value, stable_value], self._value_workspace
         )
+        if self._prefetch and key.is_cuda and self.gpu_blocks <= block_idx + 1 < self.num_blocks:
+            self._prefetch_next(block_idx + 1, key.device)
         return joined_key, joined_value, start, end
+
+    def _offload(self, key, value):
+        if self._prefetch and key.is_cuda:
+            try:
+                if self._transfer is None:
+                    self._transfer = KVTransfer(key.device)
+                destination = self._transfer.store(key, value)
+                if destination is not None:
+                    self.offloaded_bytes += key.nbytes + value.nbytes
+                    return destination
+            except (MemoryError, RuntimeError) as error:
+                self._disable_prefetch(error)
+        return key.detach().cpu(), value.detach().cpu()
+
+    def _prefetch_next(self, block_idx, device):
+        block = self._buffers[block_idx]
+        if not all(item in block for item in self._prefix_keys):
+            return
+        pairs = [block[item] for item in self._prefix_keys]
+        if not KVTransfer.eligible(pairs):
+            return
+        try:
+            if self._transfer is None:
+                self._transfer = KVTransfer(device)
+            self._transfer.submit(block_idx, pairs)
+        except (MemoryError, RuntimeError) as error:
+            self._disable_prefetch(error)
+
+    def _take_prefetch(self, block_idx):
+        try:
+            return self._transfer.take(block_idx)
+        except (MemoryError, RuntimeError) as error:
+            self._disable_prefetch(error)
+            return None
+
+    def _disable_prefetch(self, error=None):
+        self._prefetch = False
+        if self._transfer is not None:
+            self._transfer.close()
+            self._transfer = None
+        if error is not None:
+            logging.getLogger(__name__).warning("Using synchronous KV transfers: %s", error)
 
     def _independent_input(self, tensor: torch.Tensor) -> torch.Tensor:
         for workspace in (self._key_workspace, self._value_workspace):
@@ -169,6 +234,8 @@ class KVCache:
         return workspace, workspace[:, :length]
 
     def finalize_condition(self) -> None:
+        if self._transfer is not None:
+            self._transfer.flush()
         keep = set(self.plan.fixed_keys())
         for block in self._buffers:
             for key in tuple(block):
@@ -177,6 +244,8 @@ class KVCache:
         self._reset_operation()
 
     def finish_chunk(self, chunk_index: int) -> None:
+        if self._transfer is not None:
+            self._transfer.flush()
         next_chunk = chunk_index + 1
         keep_full = set()
         keep_audio = set()
@@ -209,6 +278,7 @@ class KVCache:
         self._persist = False
 
     def clear(self) -> None:
+        self._disable_prefetch()
         self._buffers.clear()
         self._key_workspace = None
         self._value_workspace = None

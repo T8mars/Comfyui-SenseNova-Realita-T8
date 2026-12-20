@@ -173,6 +173,8 @@ class AudioDecoder:
         self._buffer_start = 0
         self._received = 0
         self._emitted = 0
+        self._sent_ahead = 0
+        self._ahead_disabled = False
         self._finished = False
 
     @staticmethod
@@ -219,6 +221,40 @@ class AudioDecoder:
         radius += conv_radius(decoder.conv_post, step)
         return math.ceil(radius) + 1
 
+    @staticmethod
+    def _required_latents(audio_vae, samples: int) -> int:
+        """Back-propagate an exclusive right boundary through H3's BigVGAN.
+
+        A convolution needs its last output's entire kernel. For transposed
+        convolutions the last input index is floor((last + padding)/stride).
+        SnakeBeta, residual addition and averaging do not mix timesteps.
+        """
+        def conv(layer, n):
+            return (n - 1) * layer.stride[0] - layer.padding[0] + (layer.kernel_size[0] - 1) * layer.dilation[0] + 1
+
+        def activation(layer, n):
+            down = layer.downsample.lowpass
+            up = layer.upsample
+            n = (n - 1) * down.stride - down.pad_left + down.filter.shape[-1]
+            # Undo the crop of the transposed output, then its input padding.
+            return (n - 1 + up.pad_left) // up.stride + 1 - up.pad
+
+        decoder = audio_vae.decoder
+        n = activation(decoder.activation_post, conv(decoder.conv_post, samples))
+        for stage in reversed(range(len(decoder.ups))):
+            offset = stage * decoder.num_kernels
+            needed = n
+            for block in decoder.resblocks[offset : offset + decoder.num_kernels]:
+                branch = n
+                for i in reversed(range(len(block.convs1))):
+                    right = activation(block.activations[2*i+1], conv(block.convs2[i], branch))
+                    right = activation(block.activations[2*i], conv(block.convs1[i], right))
+                    branch = max(branch, right)
+                needed = max(needed, branch)
+            up = decoder.ups[stage][0]
+            n = (needed - 1 + up.padding[0]) // up.stride[0] + 1
+        return conv(audio_vae.dec_in_proj, conv(decoder.conv_pre, n))
+
     def _decode_until(self, end: int) -> tuple[int, torch.Tensor]:
         if self._latents is None or not self._emitted < end <= self._received:
             raise RuntimeError("invalid audio emission range")
@@ -230,6 +266,14 @@ class AudioDecoder:
         local_end = (end - self._buffer_start) * self.hop_length
         start_sample = self._emitted * self.hop_length
         output = audio[..., local_start:local_end]
+        if self._sent_ahead:
+            # Keep every regular window unchanged. Only trim the samples
+            # already sent to the muxer when publishing its first clip.
+            if self._sent_ahead > output.shape[-1]:
+                raise RuntimeError("audio window shorter than its preview")
+            output = output[..., self._sent_ahead:]
+            start_sample += self._sent_ahead
+            self._sent_ahead = 0
         self._emitted = end
         keep_start = max(0, self._emitted - self.context_latents)
         drop = keep_start - self._buffer_start
@@ -256,6 +300,51 @@ class AudioDecoder:
         self._received += length
         stable_end = max(0, self._received - self.context_latents)
         return [] if stable_end <= self._emitted else [self._decode_until(stable_end)]
+
+    @torch.no_grad()
+    def decode_ahead(self, samples: int, next_received: int) -> tuple[int, torch.Tensor] | None:
+        """Publish a prefix only when the requested audio needs no new data.
+
+        Keep the original left context and the next window's exact shape.
+        Only latents outside the requested samples' receptive field may be
+        replaced with zeros. A failed check leaves regular streaming intact.
+        """
+        if self._finished or self._latents is None or self._sent_ahead or self._ahead_disabled:
+            return None
+        end = (samples + self.hop_length - 1) // self.hop_length
+        if not (self._emitted < end <= next_received - self.context_latents
+                and self._received < next_received <= self.num_audio_latents):
+            return None
+        audio_vae = self.handler.audio_vae
+        if type(audio_vae) is not AutoencoderKLMiniMaxH3Audio:
+            return None
+        local_end = samples - self._buffer_start * self.hop_length
+        try:
+            # Only the known H3 graph has the dependency bounds above.
+            # Other Diffusers layouts can still use regular streaming.
+            from diffusers.models.autoencoders.autoencoder_kl_minimax_h3_audio import MiniMaxH3AudioBigVGANDecoder
+            if type(audio_vae.decoder) is not MiniMaxH3AudioBigVGANDecoder:
+                return None
+            required = self._required_latents(audio_vae, local_end)
+        except (ImportError, AttributeError, IndexError, TypeError, ValueError, ZeroDivisionError):
+            self._ahead_disabled = True
+            return None
+        if required > self._latents.shape[-1]:
+            return None
+        try:
+            padding = self._latents.new_zeros((*self._latents.shape[:-1], next_received - self._received))
+            window = torch.cat((self._latents, padding), dim=-1)
+            audio = self.handler.decode_audio_latents(window)
+        except torch.OutOfMemoryError:
+            # No samples or state have been committed. Let the next regular
+            # window supply the audio and propagate any error on that path.
+            self._ahead_disabled = True
+            return None
+        if audio.shape[-1] != window.shape[-1] * self.hop_length:
+            raise RuntimeError("audio VAE decode length mismatch")
+        start = self._emitted * self.hop_length
+        self._sent_ahead = samples - start
+        return start, audio[..., local_end - self._sent_ahead:local_end]
 
     @torch.no_grad()
     def finish(self) -> tuple[int, torch.Tensor]:
@@ -290,7 +379,14 @@ class VideoDecoder:
         vae = self.handler.vae
         parameter = next(vae.parameters())
         with torch.autocast(device_type="cuda", dtype=torch.float16):
-            decoded = vae._decode_clip(latents.to(parameter.dtype))
+            latents = latents.to(parameter.dtype)
+            batch_size = getattr(self.handler, "tile_batch", 1)
+            if batch_size > 1:
+                from ..tiles import decode_tiles
+                decoded = decode_tiles(vae, latents, batch_size, acceleration=self.handler.acceleration,
+                                       handler=self.handler)
+            else:
+                decoded = vae._decode_clip(latents)
         if decoded.shape[2] != 28:
             raise RuntimeError("a 7-latent H3 window must decode to 28 frames")
         return decoded
@@ -315,7 +411,8 @@ class VideoDecoder:
                     self.pending_overlap, primary, 5, dim=-3
                 )
             outputs.append(self.handler.postprocess_video(primary))
-            self.pending_overlap = tail
+            # A five-frame view would keep the full 28-frame RGB allocation.
+            self.pending_overlap = tail.clone() if getattr(self.handler, "compact_overlap", False) else tail
             self.rows = self.rows[:, stride_rows:]
             self.emitted_frames += primary.shape[2]
         return outputs

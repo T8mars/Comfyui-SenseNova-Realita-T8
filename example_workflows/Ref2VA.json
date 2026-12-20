@@ -13,7 +13,7 @@
       ],
       "size": [
         375,
-        185
+        215
       ],
       "flags": {},
       "order": 0,
@@ -31,7 +31,7 @@
       "properties": {
         "Node name for S&R": "RealitaModel",
         "cnr_id": "comfyui-sensenova-realita-t8",
-        "ver": "1.0.0"
+        "ver": "1.1.0"
       },
       "widgets_values": [
         "自动发现",
@@ -39,7 +39,8 @@
         "",
         -1,
         true,
-        false
+        false,
+        "auto"
       ]
     },
     {
@@ -47,7 +48,7 @@
       "type": "LoadImage",
       "pos": [
         30,
-        235
+        305
       ],
       "size": [
         375,
@@ -112,7 +113,7 @@
       "properties": {
         "Node name for S&R": "RealitaMotionSegment",
         "cnr_id": "comfyui-sensenova-realita-t8",
-        "ver": "1.0.0"
+        "ver": "1.1.0"
       },
       "widgets_values": [
         "[Shot 1] Static Shot. A medium shot frames <Subject 1>, a seated woman with long dark hair wearing a white shirt, holding a phone at a table in a bright cafe. <Subject 1> lifts the phone up toward the camera with the same grip. She keeps her torso and head steady. <Subject 1> (S1) speaks in a bright, bouncy, high-pitched cartoon-character voice: <d>[English] I can easily imagine dear M the look of large wonder</d> Then she returns to a resting pose with her hands holding the phone above the table.",
@@ -167,7 +168,7 @@
       "properties": {
         "Node name for S&R": "RealitaTextAV",
         "cnr_id": "comfyui-sensenova-realita-t8",
-        "ver": "1.0.0"
+        "ver": "1.1.0"
       },
       "widgets_values": [
         "subject_definitions:\n<Picture 1> establishes the composition and visual reference for [Shot 1].\n<Subject 1> is a seated woman with long dark hair wearing a white shirt, holding a phone at a table in a bright cafe.\n\nsummary:\n[reference generation] A medium shot frames <Subject 1>; <Picture 1> directs the visual composition.\n\nretention_analysis:\n<Picture 1> and <Subject 1>: fully_preserved - preserve the subject's identity, framing, outfit, background, lighting and any visible props.\n\ndetailed_description:\n[Shot 1] Static Shot. A single person, <Subject 1>, is a seated woman with long dark hair wearing a white shirt, holding a phone at a table in a bright cafe. The camera is locked with no zoom, pan, cut or reframing; the background, lighting and outfit remain unchanged, and props retain their appearance and grip. <Subject 1> returns to a resting pose with her hands holding the phone above the table between gestures, with natural lip sync and blinking.\n\noverall_soundscape:\nClear close-miked speech while soft playful cartoon background music plays under the voice throughout.\n\nnon_diegetic_music:\nsoft playful cartoon background music plays under the voice throughout",

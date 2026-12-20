@@ -7,6 +7,8 @@ from pathlib import Path
 
 import folder_paths
 
+from .realita_native.speed import SPEED_MODES, validate_speed_mode
+
 FAMILY = "SenseNova Realita"
 MODES = ["Auto", "FP8", "Q4_0", "Q6_K", "Q8_0", "BF16"]
 DEFAULT_MOTION = '[{"end_frame": 38, "motion_text": "Static shot. The person smiles and waves."}]'
@@ -40,11 +42,15 @@ class ModelLoader:
                              "resident_gib": ("FLOAT", {"default": -1, "min": -1, "max": 256, "step": 0.5,
                                 "tooltip": "-1 自动按当前空闲显存分配，0 逐块加载。其余数值为 GiB。"})},
                 "optional": {"fast_weights": ("BOOLEAN", {"default": True}),
-                             "fp8_gemm": ("BOOLEAN", {"default": False})}}
+                             "fp8_gemm": ("BOOLEAN", {"default": False}),
+                             "speed_mode": (list(SPEED_MODES), {"default": "auto",
+                                "tooltip": "auto 优先保持原有结果，off 使用原始推理。turbo 为实验极速模式，保留原分辨率和四步采样，画面和声音可能有变化。"})}}
 
-    def load(self, model, precision, model_directory, resident_gib, fast_weights=True, fp8_gemm=False):
+    def load(self, model, precision, model_directory, resident_gib, fast_weights=True, fp8_gemm=False,
+             speed_mode="auto"):
         if resident_gib != -1 and not 0 <= resident_gib <= 256:
             raise ValueError("常驻显存预算请填 -1（自动）或 0 到 256 GiB")
+        validate_speed_mode(speed_mode)
         selection = model_directory.strip().strip('"').strip() or (next(iter(_models()), "") if model == "自动发现" else model)
         if not selection:
             raise ValueError("未自动发现模型，请在加载节点填写模型目录")
@@ -58,7 +64,7 @@ class ModelLoader:
         if not (root / "transformer_realita/config.json").is_file():
             raise ValueError("模型目录需要包含 transformer_realita/config.json。可在模型加载节点填写本机路径。")
         return ({"root": str(root.resolve()), "precision": precision, "resident_gib": resident_gib,
-                 "fast_weights": fast_weights, "fp8_gemm": fp8_gemm},)
+                 "fast_weights": fast_weights, "fp8_gemm": fp8_gemm, "speed_mode": speed_mode},)
 
 
 class Timeline:
@@ -155,8 +161,10 @@ def _render(model, batch, seed, output_frames, preview, unique_id):
     from comfy_api.latest import InputImpl
     from server import PromptServer
     from .realita_native.engine import Engine, LiveCues
-    if _engine is None:
-        _engine = Engine()
+    with _sessions_lock:
+        if _engine is None:
+            _engine = Engine()
+        engine = _engine
     device = mm.get_torch_device()
     key = uuid.uuid4().hex
     folder = Path(folder_paths.get_output_directory()) / "Realita"
@@ -217,10 +225,11 @@ def _render(model, batch, seed, output_frames, preview, unique_id):
                 budget = min(budget, int((12 + model["resident_gib"]) * 2**30))
             mm.free_memory(budget, device)
         notify("start", preview=preview)
-        result = _engine.render(model["root"], model["precision"], batch, output, seed=seed,
+        result = engine.render(model["root"], model["precision"], batch, output, seed=seed,
             output_frames=output_frames, resident_gib=model["resident_gib"], device=device,
             fast_weights=model.get("fast_weights", True),
             fp8_gemm=model.get("fp8_gemm", False),
+            speed_mode=model.get("speed_mode", "auto"),
             prepare_device=reclaim,
             status=lambda msg: notify("status", message=msg), interrupt=interrupt,
             progress=progress,
@@ -230,7 +239,9 @@ def _render(model, batch, seed, output_frames, preview, unique_id):
         end = {"message": f"已完成 · {result['frames']} 帧"}
         if result.get("preview_warning"):
             end["message"] += " · 实时预览写入失败，成片已保存"
-        end.update(filename=output.name, subfolder=folder.name, edits=len(cues.applied))
+        end.update(filename=output.name, subfolder=folder.name, edits=len(cues.applied),
+                   first_preview_seconds=result.get("first_preview_seconds"),
+                   speed_mode=result.get("speed_mode"), elapsed_seconds=result.get("elapsed_seconds"))
         return video, json.dumps(result, ensure_ascii=False)
     except mm.InterruptProcessingException:
         from .realita_native.recording import partial_frames

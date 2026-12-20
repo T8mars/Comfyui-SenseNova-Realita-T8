@@ -73,6 +73,10 @@ class AVSink:
         # receiving enough decoded video is insufficient when audio is delayed.
         return self.writer.frames == self.limit
 
+    @property
+    def decoded_sample_limit(self):
+        return round(min(self.decoded_frames, self.limit) * RATE / FPS)
+
     def push(self, frames, sound):
         if self.complete:
             return

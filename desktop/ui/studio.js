@@ -7,6 +7,15 @@ const modes = {
   RefA2VA: ["参考音色说话", "参考录音提供音色；在动作段中填写希望角色说的新台词。"]
 };
 const labels = {queued:"排队中",running:"生成中",done:"已完成",failed:"失败",cancelled:"已取消",interrupted:"中断"};
+const speedLabels = {auto:"自动加速",off:"原始推理",turbo:"极速（实验）"};
+function speedInfo(job) {
+  const label=speedLabels[job.speed_mode];
+  if(!label)return "";
+  const parts=[label];
+  if(Number.isFinite(job.first_preview_seconds))parts.push("首播 "+job.first_preview_seconds.toFixed(2)+" 秒");
+  if(Number.isFinite(job.elapsed_seconds))parts.push("推理用时 "+job.elapsed_seconds.toFixed(2)+" 秒");
+  return parts.join(" · ");
+}
 const state = {queueWrites:0,mode:"Ref2VA", assets:{}, rows:[{end_frame:89,motion_text:""}], tab:"create",
   jobs:[], current:null, clips:[], lastClip:0, finished:null, settings:null};
 const basename = p => String(p || "").split(/[\\/]/).pop();
@@ -584,7 +593,7 @@ async function refreshJobs() {
   const elapsed=job.started?Math.max(0,Math.floor(Date.now()/1000-job.started)):0;
   $("playState").textContent=(job.recovering?"恢复中":labels[job.status]||job.status)+(job.status==="running"&&job.started?" · "+elapsedLabel(elapsed):"");
   $("watchInfo").hidden=false;
-  $("watchInfo").textContent=[modes[job.mode]?.[0],job.width+" × "+job.height,jobLength(job,true),"任务 "+id.slice(0,8)].filter(Boolean).join(" · ");
+  $("watchInfo").textContent=[modes[job.mode]?.[0],job.width+" × "+job.height,jobLength(job,true),speedInfo(job),"任务 "+id.slice(0,8)].filter(Boolean).join(" · ");
   $("progress").max=job.total||1;
   if(job.status==="running"&&!job.total)$("progress").removeAttribute("value");
   else $("progress").value=job.done||0;
@@ -651,7 +660,7 @@ function renderJobs() {
   const filter=$("filter").value;
   $("activeJobs").textContent=filter==="active"?"显示全部":"仅看进行中";
   const matches=state.jobs.filter(j=>(!filter||filter===j.status||(filter==="active"&&active(j)))&&
-    (!query||[j.id,j.image_name,j.audio_name,j.sample_id,basename(j.output),j.message,labels[j.status],j.mode,modes[j.mode]?.[0],j.seed??42,
+    (!query||[j.id,j.image_name,j.audio_name,j.sample_id,basename(j.output),j.message,labels[j.status],j.mode,modes[j.mode]?.[0],j.seed??42,j.speed_mode,speedLabels[j.speed_mode],
       new Date(j.created*1000).toLocaleString()].join(" ").toLowerCase().includes(query)));
   const jobs=matches.slice(0,historyLimit);
   $("moreJobs").hidden=jobs.length===matches.length;
@@ -679,7 +688,8 @@ function renderJobs() {
     if(root.children[index]!==row)root.insertBefore(row,root.children[index]||null);
     const title=(modes[j.mode]?.[0]||"生成任务")+" · "+(j.recovering?"恢复中":labels[j.status]||j.status)+(j.status==="running"&&j.total?" "+j.done+"/"+j.total:"");
     const details=[new Date(j.created*1000).toLocaleString(),j.width+" × "+j.height,"种子 "+(j.seed??42),
-      jobLength(j),j.image_name,j.sample_id,j.audio_name,j.id.slice(0,8),j.status==="done"?"":j.message].filter(Boolean).join(" · ");
+      jobLength(j),speedInfo(j),
+      j.image_name,j.sample_id,j.audio_name,j.id.slice(0,8),j.status==="done"?"":j.message].filter(Boolean).join(" · ");
     const heading=row.querySelector("strong"),info=row.querySelector("small");
     if(heading.textContent!==title)heading.textContent=title;
     if(info.textContent!==details)info.textContent=details;
@@ -735,7 +745,7 @@ $("setupModel").onclick=()=>{
   if($("settingsLoading").hidden)$("modelDir").focus();
 };
 const settingFields={model_dir:"modelDir",output_dir:"outputDir",download_dir:"downloadDir",
-  precision:"precision",resident_gib:"resident",fast_weights:"fastWeights",fp8_gemm:"fp8Gemm"};
+  precision:"precision",speed_mode:"speedMode",resident_gib:"resident",fast_weights:"fastWeights",fp8_gemm:"fp8Gemm"};
 function readSetting(key) {
   const el=$(settingFields[key]);
   if(el.type==="checkbox")return el.checked;
