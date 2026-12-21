@@ -64,6 +64,7 @@ def main():
         inputs.extend(files(NODE/folder))
     node_files = [(p, p.relative_to(NODE)) for p in inputs]
     node_files.append((ROOT/"tools"/"convert_realita.py", Path("tools/convert_realita.py")))
+    node_files.append((ROOT/"tools"/"stabilize_portrait.py", Path("tools/stabilize_portrait.py")))
     archives = [publish_zip("ComfyUI-SenseNova-Realita", node_files)]
     if not args.node_only:
         runtime = args.runtime.resolve()

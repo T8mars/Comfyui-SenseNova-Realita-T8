@@ -1,5 +1,7 @@
 # Realita Studio · By T8star
 
+在「模型与设置」开启「肤色稳定」，强度建议从 1 开始，保存后对新任务生效。默认关闭。该功能保留首秒画面，参考脸部与肩颈亮区校正后续色偏，适用于人物居中、背景较暗、灯光固定的连续镜头。亮区不足或视频不超过一秒时会跳过。多人物、频繁切镜或灯光随时间变化时建议关闭。
+
 [GitHub](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8) · [版本下载](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest) · [模型仓库](https://huggingface.co/t8star/Comfy-SenseNova-Realita)
 
 [B站](https://space.bilibili.com/385085361) · [YouTube](https://www.youtube.com/@T8star-Aix/) · [API](https://api.seedance.nz/sign-up?aff=5f4w) · [免费画廊](https://www.openzhenzhen.com) · [在线AI应用](https://www.runninghub.ai/zh-cn/user-center/1907375370302308353/userPost?inviteCode=rh-v1121) · [ComfyUI整合包](https://pan.quark.cn/s/264edb7e36bd) · [Hugging Face](https://huggingface.co/t8star)

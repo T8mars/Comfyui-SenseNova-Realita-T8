@@ -72,6 +72,11 @@
           <option value="turbo">极速（实验）</option>
         </select>
         <p class="hint" id="speedHint">自动模式优先保持原有结果。极速模式保留原分辨率和四步采样，画面和声音可能有变化。可用相同种子与原始推理对比。</p>
+        <label><input id="skinStabilization" type="checkbox" aria-describedby="skinHint"> 肤色稳定</label>
+        <p class="hint" id="skinHint">适合人物居中、背景较暗、光线固定的镜头。以首秒为基准，平滑面部和肩颈的色偏。亮区取样不足时跳过。</p>
+        <label for="skinStrength">肤色稳定强度</label>
+        <input id="skinStrength" type="number" min="0" max="1.25" step="0.05" value="1" disabled>
+        <p class="hint">建议从 1 开始。0 关闭校正，最高 1.25。保存后对新加入队列的任务生效。</p>
         <label for="resident">DiT 常驻显存预算（GiB）</label><input id="resident" type="number" min="-1" max="256" step="0.5" value="-1"><p class="hint">-1 按当前空闲显存自动分配，0 逐块加载。也可填写具体 GiB 数。</p>
           <label><input id="fastWeights" type="checkbox" checked> 融合解码与权重预取</label><p class="hint">按块加载时提前传输下一块权重。FP8 自动预算可利用空闲内存缓存权重。实验格式需提前转换，可能改变画面或音色。</p>
           <label><input id="fp8Gemm" type="checkbox"> FP8 张量核矩阵乘（实验）</label><p class="hint">使用 FP8 权重时生效。激活也会量化，可能改变生成结果。</p>

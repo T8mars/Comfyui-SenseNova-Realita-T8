@@ -12,6 +12,10 @@ function speedInfo(job) {
   const label=speedLabels[job.speed_mode];
   if(!label)return "";
   const parts=[label];
+  if(job.skin_stabilization && job.skin_strength>0) {
+    parts.push("肤色稳定 ×"+job.skin_strength+
+      (Number.isFinite(job.skin_adjusted_frames)?"（"+job.skin_adjusted_frames+" 帧）":""));
+  }
   if(Number.isFinite(job.first_preview_seconds))parts.push("首播 "+job.first_preview_seconds.toFixed(2)+" 秒");
   if(Number.isFinite(job.elapsed_seconds))parts.push("推理用时 "+job.elapsed_seconds.toFixed(2)+" 秒");
   return parts.join(" · ");
@@ -745,7 +749,8 @@ $("setupModel").onclick=()=>{
   if($("settingsLoading").hidden)$("modelDir").focus();
 };
 const settingFields={model_dir:"modelDir",output_dir:"outputDir",download_dir:"downloadDir",
-  precision:"precision",speed_mode:"speedMode",resident_gib:"resident",fast_weights:"fastWeights",fp8_gemm:"fp8Gemm"};
+  precision:"precision",speed_mode:"speedMode",resident_gib:"resident",fast_weights:"fastWeights",fp8_gemm:"fp8Gemm",
+  skin_stabilization:"skinStabilization",skin_strength:"skinStrength"};
 function readSetting(key) {
   const el=$(settingFields[key]);
   if(el.type==="checkbox")return el.checked;
@@ -763,6 +768,7 @@ function writeSetting(key,value) {
   const el=$(settingFields[key]);
   if(key==="download_dir" && el.value!==value)resetDownloadCheck();
   if(el.type==="checkbox")el.checked=value;else el.value=value;
+  if(key==="skin_stabilization")$("skinStrength").disabled=!el.checked;
 }
 function fillSettings(s) {
   state.settings=s;
@@ -804,6 +810,8 @@ async function persistSettings(activate=null) {
 async function save() {
   for(const id of ["modelDir","outputDir","downloadDir"]) if(!$(id).value.trim()) invalid($(id),"目录不能为空");
   const budget=number("resident");
+  const strength=number("skinStrength");
+  if(!(strength>=0&&strength<=1.25))invalid($("skinStrength"),"肤色稳定强度应在 0 到 1.25 之间");
   if(budget!==-1 && !(budget>=0&&budget<=256)) invalid($("resident"),"显存预算请填 -1 或 0 到 256 GiB");
   await persistSettings();
 }
@@ -817,6 +825,11 @@ act($("reloadSettings"),async()=>{
   } finally {grid.inert=false;}
 });
 document.querySelector(".settings-grid").addEventListener("input",e=>{
+  if(e.target.id==="skinStabilization"){
+    $("skinStrength").disabled=!e.target.checked;
+    const value=number("skinStrength");
+    if(!e.target.checked && !(value>=0&&value<=1.25))$("skinStrength").value=state.settings?.skin_strength??1;
+  }
   if(e.target.id==="downloadMode")return;
   $("save").textContent=settingsDirty()?"保存设置 *":"保存设置";message("","settings");
 });

@@ -32,7 +32,7 @@ class MP4:
 
     def append(self, pictures, samples):
         for rgb in pictures:
-            frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+            frame = av.VideoFrame.from_ndarray(rgb, format="yuv420p" if rgb.ndim == 2 else "rgb24")
             frame.pts, frame.time_base = self.frames, Fraction(1, FPS)
             self.frames += 1
             self.container.mux(self.video.encode(frame))
@@ -51,7 +51,8 @@ class MP4:
 
 
 class AVSink:
-    def __init__(self, destination, width, height, frames, on_preview=None):
+    def __init__(self, destination, width, height, frames, on_preview=None, *, portrait=None):
+        self.portrait = portrait
         self.destination = Path(destination)
         self.destination.parent.mkdir(parents=True, exist_ok=True)
         self.partial = self.destination.with_suffix(".partial.mp4")
@@ -108,6 +109,8 @@ class AVSink:
                     return
                 self.audio = np.pad(self.audio, ((0, 0), (0, needed - self.audio.shape[1])))
             samples = self.audio[:, :needed]
+            if self.portrait is not None:
+                pictures = self.portrait.process(pictures)
             self.writer.append(pictures, samples)
             if self.preview:
                 try:

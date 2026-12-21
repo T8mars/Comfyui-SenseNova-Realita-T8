@@ -37,6 +37,20 @@ The installer writes to `ComfyUI/models/sensenova_realita/`. For existing weight
 
 </details>
 
+## Portrait color stabilization
+
+Enable `skin_stabilization` on a video generation or manifest node, or save the option in Studio settings before queuing new jobs. It defaults to off for existing workflows. Start with `skin_strength=1.0` and adjust between 0 and 1.25. Zero bypasses the correction.
+
+Use a single continuous shot with a centered subject, dark background and steady lighting. The live filter leaves the first second unchanged, then estimates changes in face and shoulder chroma from fixed bright regions. Preview and output use the same correction. Audio processing is unchanged. Check `skin_adjusted_frames` and `skin_warning` in the receipt. Shots up to one second or without reliable reference samples are skipped. Disable it for scene cuts, multiple people or deliberate lighting changes.
+
+For new renders add `--skin-stabilization --skin-strength 1.0` to `tools/run_samples.py` in the full repository. For an existing constant-rate Realita MP4, run this command from the repository or the extracted GitHub node ZIP. Choose a new output path.
+
+```shell
+python tools/stabilize_portrait.py input.mp4 output.mp4 --strength 1.0
+```
+
+The standalone tool analyzes the full clip before re-encoding the video and stream-copying its audio. Live generation only sees current and previous blocks, so results may differ near block boundaries.
+
 ## Inference speed
 
 Select `speed_mode` in the model loader. Existing workflows default to `auto`. All modes preserve the input resolution, timeline, frame rate and four sampling steps.

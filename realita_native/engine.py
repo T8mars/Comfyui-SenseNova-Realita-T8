@@ -13,6 +13,7 @@ from .data import H3Task, _audio_target_frames, _input_limit, _mapped_pcm, _resa
 from .models.reference_image import prepare_reference_image
 from .scheduler import RenoiseScheduler
 from .speed import validate_speed_mode
+from .portrait import PortraitStabilizer, validate_skin_settings
 from .timeline import PRECISIONS, LiveCues, parse_timeline
 from .weights import find_quantized
 from .tensorpack import overlays, pack_files
@@ -130,8 +131,9 @@ class Engine:
     def render(self, root, precision, batch, destination, *, seed=42, output_frames=0,
                device="cuda", resident_gib=0, status=None, progress=None, interrupt=None,
                preview=None, cues=None, fast_weights=True, prepare_device=None, fp8_gemm=False,
-               speed_mode="auto"):
+               speed_mode="auto", skin_stabilization=False, skin_strength=1.0):
         speed_mode = validate_speed_mode(speed_mode)
+        validate_skin_settings(skin_stabilization, skin_strength)
         from .local import LocalPipeline
         from .media import AVSink
         status = status or (lambda _: None)
@@ -175,7 +177,9 @@ class Engine:
                 if first_preview is None:
                     first_preview = time.monotonic() - started
                 preview(path, count)
-            sink = AVSink(destination, width, height, frames, publish if preview else None)
+            portrait = PortraitStabilizer(skin_strength) if skin_stabilization else None
+            sink = AVSink(destination, width, height, frames, publish if preview else None,
+                          portrait=portrait)
             try:
                 mode_label = {"off": "原始推理", "auto": "自动加速", "turbo": "极速（实验）"}[speed_mode]
                 status(f"{precision} · {mode_label} · 生成音视频")
@@ -196,6 +200,9 @@ class Engine:
                 self.model.acceleration.add("kv-offload")
             return {"path": str(destination), "precision": precision, "frames": frames,
                     "speed_mode": speed_mode, "acceleration": sorted(self.model.acceleration),
+                    "skin_stabilization": skin_stabilization,
+                    **(portrait.report() if portrait else {"skin_strength": skin_strength,
+                                                          "skin_adjusted_frames": 0, "skin_warning": None}),
                     "kv_gpu_blocks": self.model.last_kv_gpu_blocks,
                     "prefetched_kv_bytes": self.model.prefetched_kv_bytes,
                     "offloaded_kv_bytes": self.model.offloaded_kv_bytes,

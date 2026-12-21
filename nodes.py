@@ -112,6 +112,15 @@ class MotionSegment:
         return (([*rows, {"motion_text": motion_text.strip(), "end_frame": end}], fps),)
 
 
+def _skin_inputs():
+    return {
+        "skin_stabilization": ("BOOLEAN", {"default": False,
+            "tooltip": "为居中、暗背景、固定灯光的人像稳定肤色。以首秒为基准，取样不足时跳过。"}),
+        "skin_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.25, "step": 0.05,
+            "tooltip": "开启肤色稳定后生效。1 为标准强度，0 关闭校正。"}),
+    }
+
+
 class Generate:
     CATEGORY = FAMILY
     FUNCTION = "generate"
@@ -135,16 +144,18 @@ class Generate:
                       seed=("INT", {"default": 42, "min": 0, "max": 0x7fffffffffffffff}),
                       output_frames=("INT", {"default": 0, "min": 0, "max": 2073600}),
                       preview=("BOOLEAN", {"default": True}))
-        return {"required": fields, "hidden": {"unique_id": "UNIQUE_ID"}}
+        return {"required": fields, "optional": _skin_inputs(), "hidden": {"unique_id": "UNIQUE_ID"}}
 
     def generate(self, model, image, timeline, prompt, width, height, seed, output_frames,
-                 preview, unique_id="", driving_audio=None, voice_reference=None):
+                 preview, unique_id="", driving_audio=None, voice_reference=None,
+                 skin_stabilization=False, skin_strength=1.0):
         from .realita_native.engine import tensor_batch
         rows, fps = timeline
         batch = tensor_batch(self.task, image, prompt, rows, width, height, fps,
                              driving_audio if self.task == "RefA2V" else voice_reference,
                              audio_cache=folder_paths.get_temp_directory())
-        return _render(model, batch, seed, output_frames, preview, unique_id)
+        return _render(model, batch, seed, output_frames, preview, unique_id,
+                       skin_stabilization=skin_stabilization, skin_strength=skin_strength)
 
 
 class DrivingVideo(Generate):
@@ -155,7 +166,8 @@ class VoiceVideo(Generate):
     task = "RefA2VA"
 
 
-def _render(model, batch, seed, output_frames, preview, unique_id):
+def _render(model, batch, seed, output_frames, preview, unique_id, *,
+            skin_stabilization=False, skin_strength=1.0):
     global _engine
     import torch
     import comfy.model_management as mm
@@ -232,6 +244,7 @@ def _render(model, batch, seed, output_frames, preview, unique_id):
             fast_weights=model.get("fast_weights", True),
             fp8_gemm=model.get("fp8_gemm", False),
             speed_mode=model.get("speed_mode", "auto"),
+            skin_stabilization=skin_stabilization, skin_strength=skin_strength,
             prepare_device=reclaim,
             status=lambda msg: notify("status", message=msg), interrupt=interrupt,
             progress=progress,
@@ -239,6 +252,9 @@ def _render(model, batch, seed, output_frames, preview, unique_id):
         video = InputImpl.VideoFromFile(str(output))
         result["motion_edits"] = list(cues.applied)
         end = {"message": f"已完成 · {result['frames']} 帧"}
+        if result.get("skin_stabilization"):
+            end["message"] += " · " + (result.get("skin_warning") or
+                                        f"肤色稳定 {result['skin_adjusted_frames']} 帧")
         if result.get("preview_warning"):
             end["message"] += " · 实时预览写入失败，成片已保存"
         end.update(filename=output.name, subfolder=folder.name, edits=len(cues.applied),
@@ -274,9 +290,9 @@ class Manifest:
     def INPUT_TYPES(cls):
         return {"required": {"model": ("REALITA_MODEL",), "manifest": ("STRING", {"default": ""}),
                              "seed": ("INT", {"default": 42, "min": 0, "max": 0x7fffffffffffffff})},
-                "hidden": {"unique_id": "UNIQUE_ID"}}
+                "optional": _skin_inputs(), "hidden": {"unique_id": "UNIQUE_ID"}}
 
-    def run(self, model, manifest, seed, unique_id=""):
+    def run(self, model, manifest, seed, unique_id="", skin_stabilization=False, skin_strength=1.0):
         from .realita_native.data import build_batch, load_manifests
         from .realita_native.config import InputConfig
         import comfy.model_management as mm
@@ -291,7 +307,9 @@ class Manifest:
                 if item.error:
                     raise ValueError(item.error)
                 batch = build_batch(item, settings, audio_cache=folder_paths.get_temp_directory())
-                video, info = _render(model, batch, item.value.get("seed", seed), item.value.get("output_frames", 0), False, unique_id)
+                video, info = _render(model, batch, item.value.get("seed", seed),
+                                      item.value.get("output_frames", 0), False, unique_id,
+                                      skin_stabilization=skin_stabilization, skin_strength=skin_strength)
                 receipts.append(dict(json.loads(info), source=item.location))
                 videos.append(video)
             except mm.InterruptProcessingException:

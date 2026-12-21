@@ -51,6 +51,14 @@ class SpeedEntryTests(unittest.TestCase):
                 self.assertIn("另一窗口", conflict.json()["detail"])
                 updated = client.put(url, json={"fast_weights": False, "previous": defaults})
                 self.assertEqual(updated.json(), dict(defaults, speed_mode="turbo", fast_weights=False))
+                self.assertIs(defaults["skin_stabilization"], False)
+                self.assertEqual(defaults["skin_strength"], 1.)
+                for bad in ({"skin_strength": True}, {"skin_strength": 1.26}, {"skin_strength": -1},
+                            {"skin_stabilization": "false"}, {"skin_strength": None}):
+                    self.assertEqual(client.put(url, json=bad).status_code, 400)
+                updated = client.put(url, json={"skin_stabilization": True, "skin_strength": .75})
+                self.assertTrue(updated.json()["skin_stabilization"])
+                self.assertEqual(updated.json()["skin_strength"], .75)
         finally:
             work.shutdown()
         reopened = Workspace(work.home)
@@ -88,13 +96,18 @@ class SpeedEntryTests(unittest.TestCase):
             "realita_native.config": SimpleNamespace(InputConfig=Mock()),
         }):
             with work.condition:
-                work.save_settings(dict(model_dir=str(self.root), speed_mode="turbo"))
+                work.save_settings(dict(model_dir=str(self.root), speed_mode="turbo",
+                                        skin_stabilization=True, skin_strength=.8))
+                with self.assertRaises(ValueError):
+                    work.enqueue([dict(task, settings={"skin_strength": 2})])
                 with self.assertRaises(ValueError):
                     work.enqueue([dict(task, settings={"speed_mode": "unknown"})])
                 fresh, legacy = work.enqueue([task, task])
-                work.save_settings({"speed_mode": "off"})
+                work.save_settings({"speed_mode": "off", "skin_strength": 1.1})
                 old = work.job(legacy)["input"]
                 old["settings"].pop("speed_mode")
+                old["settings"].pop("skin_stabilization")
+                old["settings"].pop("skin_strength")
                 work.update(legacy, input=json.dumps(old))
                 self.assertEqual(work.job(fresh)["input"]["settings"]["speed_mode"], "turbo")
             deadline = time.monotonic() + 5
@@ -102,6 +115,8 @@ class SpeedEntryTests(unittest.TestCase):
                 time.sleep(.01)
             jobs = {job["id"]: job for job in work.jobs()}
             self.assertEqual([c.kwargs["speed_mode"] for c in work.engine.render.call_args_list], ["turbo", "auto"])
+            self.assertEqual([(c.kwargs["skin_stabilization"], c.kwargs["skin_strength"])
+                              for c in work.engine.render.call_args_list], [(True, .8), (False, 1.)])
             for key, expected in ((fresh, "turbo"), (legacy, "auto")):
                 job = jobs[key]
                 self.assertEqual((job["status"], job["speed_mode"], job["elapsed_seconds"]), ("done", expected, 4.25))
@@ -127,6 +142,10 @@ class SpeedEntryTests(unittest.TestCase):
             sys.modules[spec.name] = plugin
             spec.loader.exec_module(plugin)
             loader = plugin.NODE_CLASS_MAPPINGS["RealitaModel"]()
+            for name in ("RealitaTextAV", "RealitaDrivenVideo", "RealitaVoiceAV", "RealitaManifest"):
+                options = plugin.NODE_CLASS_MAPPINGS[name].INPUT_TYPES()["optional"]
+                self.assertIs(options["skin_stabilization"][1]["default"], False)
+                self.assertEqual(options["skin_strength"][1]["default"], 1.)
             choices = loader.INPUT_TYPES()["required"]["precision"][0]
             for precision in PROFILES:
                 self.assertIn(precision, choices)
@@ -148,9 +167,16 @@ class SpeedEntryTests(unittest.TestCase):
                 self.assertEqual(kwargs["speed_mode"], mode or "auto")
                 self.assertFalse(kwargs["fast_weights"])
                 self.assertFalse(kwargs["fp8_gemm"])
+                self.assertFalse(kwargs["skin_stabilization"])
+                self.assertEqual(kwargs["skin_strength"], 1.)
                 _, event, _ = server.instance.send_sync.call_args.args
                 self.assertEqual((event["event"], event["speed_mode"], event["elapsed_seconds"]),
                                  ("end", mode or "auto", 1.5))
+            nodes._render(old, {"video_shape": {(0, 0): 22}}, 42, 22, False, "",
+                          skin_stabilization=True, skin_strength=.65)
+            call = nodes._engine.render.call_args
+            self.assertTrue(call.kwargs["skin_stabilization"])
+            self.assertEqual(call.kwargs["skin_strength"], .65)
 
 
 if __name__ == "__main__":

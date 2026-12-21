@@ -37,6 +37,20 @@ python -m pip install -r requirements.txt
 
 </details>
 
+## 肤色稳定
+
+三种视频生成节点和批量清单节点均可开启「肤色稳定」(`skin_stabilization`)。工作台在「模型与设置」中保存后对新任务生效。默认关闭，旧工作流无需修改。强度 `skin_strength` 取 0 到 1.25，建议从 1 开始。数值越低，保留的自然色彩变化越多，0 跳过处理。
+
+适合人物居中、深色背景、照明固定的单人连续镜头。首先保留一秒原始画面作为基准，再逐段估算脸部和肩颈亮区的色偏，平滑色度变化。预览与成片同步处理，音频保持原有流程。首秒取样不足或片长不超过一秒时跳过，查看运行信息里的 `skin_warning` 和处理帧数 `skin_adjusted_frames`。固定区域不会跟踪人脸，换景、多人、人物偏离中心或有意变换光色时建议关闭。
+
+使用完整仓库的 `tools/run_samples.py` 时，添加 `--skin-stabilization --skin-strength 1.0`。已有恒定帧率的 Realita MP4 可在完整仓库或 GitHub 节点 ZIP 的解压目录使用以下命令，输出路径须为新文件。
+
+```shell
+python tools/stabilize_portrait.py input.mp4 output.mp4 --strength 1.0
+```
+
+独立工具先分析整条视频再重新编码画面，直接复制原音轨。在线生成只用当前片段和之前的统计信息，两种结果在片段边界可能略有不同。
+
 ## 推理加速
 
 在模型加载节点选择 `speed_mode`。已有工作流缺省为 `auto`。三档都保留输入分辨率、帧率、时间线与四步采样。

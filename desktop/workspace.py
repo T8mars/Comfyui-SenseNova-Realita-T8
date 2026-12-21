@@ -237,7 +237,8 @@ class Workspace:
         base = Path(os.environ.get("REALITA_MODEL_HOME", self.home.parent / "models")).resolve()
         values = {"model_dir": str(base / "SenseNova-Realita-V1.0"),
                   "output_dir": str(self.home / "outputs"), "precision": "Auto", "resident_gib": -1,
-                  "fast_weights": True, "fp8_gemm": False, "speed_mode": "auto"}
+                  "fast_weights": True, "fp8_gemm": False, "speed_mode": "auto",
+                  "skin_stabilization": False, "skin_strength": 1.0}
         values.update((row["key"], json.loads(row["value"])) for row in db.execute("SELECT * FROM settings"))
         values.setdefault("download_dir", str(Path(values["model_dir"]).parent))
         return values
@@ -262,6 +263,7 @@ class Workspace:
         return revision+1
 
     def save_settings(self, values):
+        from realita_native.portrait import validate_skin_settings
         from realita_native.speed import validate_speed_mode
         from realita_native.timeline import PRECISIONS
         previous = values.get("previous")
@@ -278,6 +280,7 @@ class Workspace:
             raise ValueError("无效精度")
         if "speed_mode" in approved:
             validate_speed_mode(approved["speed_mode"])
+        validate_skin_settings(approved.get("skin_stabilization", False), approved.get("skin_strength", 1.0))
         if "resident_gib" in approved:
             budget = approved["resident_gib"]
             if type(budget) not in (int, float):
@@ -361,6 +364,7 @@ class Workspace:
             yield task
 
     def enqueue(self, tasks, *, media=None):
+        from realita_native.portrait import validate_skin_settings
         from realita_native.speed import validate_speed_mode
         from realita_native.timeline import PRECISIONS
         settings = self.settings()
@@ -370,6 +374,7 @@ class Workspace:
             if task["settings"]["precision"] not in PRECISIONS:
                 raise ValueError("无效精度")
             validate_speed_mode(task["settings"]["speed_mode"])
+            validate_skin_settings(task["settings"]["skin_stabilization"], task["settings"]["skin_strength"])
             key = uuid.uuid4().hex
             records.append((key, time.time(), "queued", json.dumps(task, ensure_ascii=False, allow_nan=False), "等待生成"))
         if not records:
@@ -396,6 +401,9 @@ class Workspace:
                           coalesce(json_extract(receipt,'$.speed_mode'),
                                    json_extract(input,'$.settings.speed_mode')) AS speed_mode,
                           json_extract(receipt,'$.elapsed_seconds') AS elapsed_seconds,
+                          json_extract(input,'$.settings.skin_stabilization') AS skin_stabilization,
+                          json_extract(input,'$.settings.skin_strength') AS skin_strength,
+                          json_extract(receipt,'$.skin_adjusted_frames') AS skin_adjusted_frames,
                             json_extract(receipt,'$.first_preview_seconds') AS first_preview_seconds,
                           json_extract(input,'$.asset_names.reference_image') AS image_name,
                           json_extract(input,'$.preview') AS preview, json_extract(input,'$.sample_id') AS sample_id,
@@ -581,12 +589,16 @@ class Workspace:
             fast_weights=settings.get("fast_weights", True),
             fp8_gemm=settings.get("fp8_gemm", False),
             speed_mode=settings.get("speed_mode", "auto"),
+            skin_stabilization=settings.get("skin_stabilization", False),
+            skin_strength=settings.get("skin_strength", 1.0),
             status=lambda text: None if session["stop"].is_set() else self.update(key,message=text),
             progress=lambda done,total: self.update(key,done=done,total=total,elapsed=time.monotonic()-start),
             preview=(lambda p,frames: self.update(key,playable=frames,elapsed=time.monotonic()-start))
                     if task.get("preview",True) else None)
         receipt["motion_edits"] = list(cues.applied)
         message = "已完成 · 实时预览写入失败，成片已保存" if receipt.get("preview_warning") else "已完成"
+        if receipt.get("skin_warning"):
+            message += " · " + receipt["skin_warning"]
         self.update(key, status="done", message=message, receipt=json.dumps(receipt,ensure_ascii=False),
                     elapsed=time.monotonic()-start, saved_frames=receipt["frames"])
 

@@ -33,8 +33,14 @@ def main():
                         help="auto: preserve sampling and quality, off: reference path, turbo: experimental acceleration")
     parser.add_argument("--standard-weights",action="store_true",help="Disable fused GGUF decoding for comparison")
     parser.add_argument("--fp8-gemm",action="store_true",help="Enable experimental FP8 activation quantization")
+    parser.add_argument("--skin-stabilization", action="store_true",
+                        help="Stabilize chroma for a centered portrait against a dark background")
+    parser.add_argument("--skin-strength", type=float, default=1.0,
+                        help="Strength for --skin-stabilization, 0 to 1.25 (default 1)")
     parser.add_argument("--seed",type=int,default=42)
     args=parser.parse_args()
+    if not 0 <= args.skin_strength <= 1.25:
+        parser.error("--skin-strength must be between 0 and 1.25")
     if args.resident_gib is None:
         args.resident_gib = 0 if args.speed_mode == "off" else -1
     import av
@@ -76,7 +82,8 @@ def main():
             receipt=engine.render(args.model,args.precision,batch,args.out/(key+".mp4"),
                 resident_gib=args.resident_gib,seed=args.seed,output_frames=sample.get("output_frames",0),
                 status=lambda s:print(s,flush=True),progress=progress,preview=clip,
-                fast_weights=not args.standard_weights, fp8_gemm=args.fp8_gemm, speed_mode=args.speed_mode)
+                fast_weights=not args.standard_weights, fp8_gemm=args.fp8_gemm, speed_mode=args.speed_mode,
+                skin_stabilization=args.skin_stabilization, skin_strength=args.skin_strength)
             torch.cuda.synchronize()
             elapsed=time.perf_counter()-begin
             with av.open(receipt["path"]) as f:
@@ -107,6 +114,8 @@ def main():
                 decoded_frames=frames,decoded_audio_samples=audio_samples)
             (args.out/(key+".json")).write_text(json.dumps(receipt,indent=2,ensure_ascii=False),"utf-8")
             print("SAVED",key,receipt["frames"],"frames",flush=True)
+            if args.skin_stabilization:
+                print("SKIN", receipt["skin_adjusted_frames"], "frames", receipt["skin_warning"] or "", flush=True)
             print("SPEED", receipt["speed_mode"], ", ".join(receipt["acceleration"]) or "-",
                   f"elapsed={elapsed:.2f}s",
                   f"first_playable={first_playable[0]:.2f}s" if first_playable else "first_playable=n/a", flush=True)
