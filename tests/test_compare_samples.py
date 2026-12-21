@@ -59,3 +59,17 @@ class CompareSamplesTests(unittest.TestCase):
         self.make(self.candidate, seed=7)
         with self.assertRaisesRegex(ValueError, "inconsistent seed"):
             compare(self.reference, self.candidate, "example")
+        with self.assertRaisesRegex(ValueError, "inconsistent seed"):
+            compare(self.reference, self.candidate, "example", allow_precision_change=True)
+
+    def test_mixed_precision_requires_explicit_opt_in(self):
+        self.make(self.candidate, changed=True)
+        path = self.candidate / "example.json"
+        data = json.loads(path.read_text("utf8"))
+        data["precision"] = "NVFP4+INT8_VAE"
+        path.write_text(json.dumps(data), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "inconsistent precision"):
+            compare(self.reference, self.candidate, "example")
+        result = compare(self.reference, self.candidate, "example", allow_precision_change=True)
+        self.assertEqual(result["candidate_precision"], data["precision"])
+        self.assertGreater(result["changed_frames"], 0)

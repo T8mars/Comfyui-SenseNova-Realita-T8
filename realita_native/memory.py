@@ -9,6 +9,18 @@ import sys
 import torch
 
 
+def host_cache_limit(maximum):
+    """Leave 20 GiB of physical RAM and commit for the app, KV and Windows."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+    stats = (ctypes.c_uint64 * 8)()
+    stats[0] = ctypes.sizeof(stats)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stats)):
+        return 0
+    return min(maximum, max(0, min(stats[2], stats[4]) - (20 << 30)))
+
+
 def device_memory(device):
     free, total = torch.cuda.mem_get_info(device)
     if sys.platform != "win32":

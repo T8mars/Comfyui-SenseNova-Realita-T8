@@ -49,6 +49,20 @@ python -m pip install -r requirements.txt
 
 建议先用 `resident_gib=-1`。显存不足时设为 0，可减少额外缓存。不同显卡和依赖版本可用的优化不同。生成节点返回的 JSON 中，`acceleration` 列出实际使用的优化，`elapsed_seconds` 和 `first_preview_seconds` 分别记录推理总耗时和首次有声预览耗时。关闭预览时后者为空。
 
+### 本地实验精度
+
+默认的自动选择仍然优先使用 Q4_0。只有手动选择 `INT8_ConvRot`、`NVFP4` 或带 `+INT8_VAE` 的精度时才会使用额外权重。需要 Q4_0 基础包、对应的本地转换目录和带 CUDA 扩展的 comfy-kitchen（实测版本 0.2.43）。NVFP4 需要 Blackwell 或更新架构。节点下载器不包含实验权重，工作台自动更新也不会安装额外依赖。
+
+先准备完整的未量化主模型和视频 VAE 分片。在[完整源码](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8)或 GitHub 节点 ZIP 解压目录中运行以下命令，将模型路径换为实际基础目录。转换和推理各自使用的 Python 环境都需要匹配的 CUDA 扩展。
+
+```shell
+python tools/convert_realita.py --model models/SenseNova-Realita-V1.0 --format NVFP4 --format VAE_INT8
+```
+
+此组合另需约 12.35 GiB 磁盘空间。生成的 `SenseNova-Realita-V1.0-TensorCore` 与基础目录并列。已有的转换目录会保留。加载时仍选择基础目录，精度选择 `NVFP4+INT8_VAE`，建议 `resident_gib=-1`。如果只转换 INT8 主模型，可单独运行 `--format INT8_ConvRot`。常规 Q4_0 与 FP8 用户可以跳过转换。
+
+主模型和视频解码器各自替换注意力与前馈网络的线性层。量化会影响输出，不同显存容量与分辨率下速度也可能下降。先用相同种子对照短片，再决定是否用于长视频。查看运行信息的 `weight_kernels` 可核对实际内核。
+
 从 GitHub 克隆完整仓库后，也可在仓库根目录使用命令行。将示例中的模型目录和清单路径换成本机路径，使用新的输出目录。对照测试请保持显存预算、种子和素材一致。以下命令使用 Python 3.11 或更高版本。
 
 ```shell

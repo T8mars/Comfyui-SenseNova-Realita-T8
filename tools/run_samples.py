@@ -13,13 +13,15 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ComfyUI-SenseNova-Realita" if (ROOT / "ComfyUI-SenseNova-Realita").is_dir() else ROOT))
 from realita_native.speed import SPEED_MODES
+from realita_native.timeline import PRECISIONS
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=Path, default=ROOT/"models/SenseNova-Realita-V1.0")
     parser.add_argument("--manifest", type=Path, default=ROOT/".research/upstream/examples/examples.json")
-    parser.add_argument("--precision", default="Q4_0")
+    parser.add_argument("--precision", choices=PRECISIONS, default="Q4_0",
+                        help="INT8_ConvRot, NVFP4 and +INT8_VAE require local overlays (tools/convert_realita.py)")
     parser.add_argument("--sample", action="append")
     length = parser.add_mutually_exclusive_group()
     length.add_argument("--smoke", action="store_true", help="One real 22-frame input per mode at small resolution")

@@ -62,7 +62,9 @@ def main():
                               "install_models.py","__init__.py","nodes.py")]
     for folder in ("realita_native","docs","locales","web","example_workflows"):
         inputs.extend(files(NODE/folder))
-    archives = [publish_zip("ComfyUI-SenseNova-Realita", ((p,p.relative_to(NODE)) for p in inputs))]
+    node_files = [(p, p.relative_to(NODE)) for p in inputs]
+    node_files.append((ROOT/"tools"/"convert_realita.py", Path("tools/convert_realita.py")))
+    archives = [publish_zip("ComfyUI-SenseNova-Realita", node_files)]
     if not args.node_only:
         runtime = args.runtime.resolve()
         if not (runtime/"python.exe").is_file():

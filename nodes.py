@@ -8,9 +8,10 @@ from pathlib import Path
 import folder_paths
 
 from .realita_native.speed import SPEED_MODES, validate_speed_mode
+from .realita_native.timeline import PRECISIONS
 
 FAMILY = "SenseNova Realita"
-MODES = ["Auto", "FP8", "Q4_0", "Q6_K", "Q8_0", "BF16"]
+MODES = list(PRECISIONS)
 DEFAULT_MOTION = '[{"end_frame": 38, "motion_text": "Static shot. The person smiles and waves."}]'
 folder_paths.add_model_folder_path("sensenova_realita", str(Path(folder_paths.models_dir) / "sensenova_realita"))
 _engine = None
@@ -38,9 +39,10 @@ class ModelLoader:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {"model": (["自动发现", *list(_models())],),
-                             "precision": (MODES,), "model_directory": ("STRING", {"default": ""}),
+                             "precision": (MODES, {"tooltip": "INT8_ConvRot、NVFP4 和 +INT8_VAE 需额外转换包，可能改变画面或声音。NVFP4 需要 Blackwell 或更新架构。"}),
+                             "model_directory": ("STRING", {"default": ""}),
                              "resident_gib": ("FLOAT", {"default": -1, "min": -1, "max": 256, "step": 0.5,
-                                "tooltip": "-1 自动按当前空闲显存分配，0 逐块加载。其余数值为 GiB。"})},
+                                "tooltip": "-1 按空闲显存自动分配，0 逐块加载，正数指定 DiT 权重预算（GiB）。解码器和中间计算会另占显存。"})},
                 "optional": {"fast_weights": ("BOOLEAN", {"default": True}),
                              "fp8_gemm": ("BOOLEAN", {"default": False}),
                              "speed_mode": (list(SPEED_MODES), {"default": "auto",

@@ -15,12 +15,19 @@ from .scheduler import RenoiseScheduler
 from .speed import validate_speed_mode
 from .timeline import PRECISIONS, LiveCues, parse_timeline
 from .weights import find_quantized
+from .tensorpack import overlays, pack_files
 
 def resolve_precision(root, precision):
     if precision not in PRECISIONS:
         raise ValueError(f"Unknown model precision {precision}")
     from .download import selected, CATALOG
     root = Path(root)
+    packs = overlays(precision)
+    if packs:
+        resolve_precision(root, "Q4_0")
+        for component, mode in packs.items():
+            pack_files(root, component, mode)
+        return precision
     errors = []
     choices = ("Q4_0", "FP8", "Q6_K", "Q8_0", "BF16") if precision == "Auto" else (precision,)
     for candidate in choices:
@@ -199,6 +206,7 @@ class Engine:
                     "weight_kernels": sorted(set().union(*(p.source.backends for p in self.model.placements))),
                     "resident_packed_bytes": sum(p.source.packed_bytes for p in self.model.placements),
                     "resident_weight_bytes": sum(p.source.packed_bytes + p.resident_bytes for p in self.model.placements),
+                    "fp8_host_bytes": sum(getattr(p.source, "host_bytes", 0) for p in self.model.placements),
                     "prefetched_weight_bytes": sum(p.used_bytes for p in transfers) - previous_bytes,
                     "preparation_seconds": prepared_at - started, "first_preview_seconds": first_preview,
                     "elapsed_seconds": time.monotonic() - started,

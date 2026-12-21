@@ -49,6 +49,20 @@ Select `speed_mode` in the model loader. Existing workflows default to `auto`. A
 
 Start with `resident_gib=-1`. Use 0 to limit additional caching on smaller GPUs. The generation receipt lists the active optimizations in `acceleration`. Compare `elapsed_seconds` and `first_preview_seconds` with the same inputs, seed, VRAM budget and preview setting. The preview time is null when no preview is produced.
 
+### Optional local quantization
+
+Auto still prefers Q4_0. The experimental `NVFP4`, `INT8_ConvRot` and `+INT8_VAE` options require the Q4_0 bundle and extra projection weights. Use a CUDA-enabled build of comfy-kitchen in both the conversion and inference environments (tested with 0.2.43). NVFP4 requires Blackwell or newer. Studio updates leave the Python runtime unchanged.
+
+To prepare `NVFP4+INT8_VAE`, obtain the original unquantized transformer and video VAE shards. From the full repository or the extracted GitHub node ZIP, substitute the path of your base model and run the following command.
+
+```shell
+python tools/convert_realita.py --model models/SenseNova-Realita-V1.0 --format NVFP4 --format VAE_INT8
+```
+
+Allow about 12.35 GiB of extra disk space. The converter creates a sibling folder ending in `-TensorCore` and refuses to overwrite existing packs. Select the original base folder and the new precision in Studio or ComfyUI. For the INT8 transformer alone, use `--format INT8_ConvRot`. The optional packs replace attention and feed-forward projections. They can change the generated video and audio. Check `weight_kernels` in the receipt to identify the active kernels.
+
+### Command line
+
 For command-line use, clone the full GitHub repository. Run these commands from its root with Python 3.11 or later. Substitute your model and manifest paths, use fresh output directories and keep the same seed and memory budget.
 
 ```shell

@@ -33,10 +33,12 @@ def _audio(path, receipt):
         return pcm
 
 
-def compare(reference, candidate, sample_id):
+def compare(reference, candidate, sample_id, *, allow_precision_change=False):
     a, b = [json.loads((folder / f"{sample_id}.json").read_text("utf-8"))
             for folder in (reference, candidate)]
     for key in ("seed", "sample", "input_sha256", "precision", "frames", "noise_layout"):
+        if key == "precision" and allow_precision_change:
+            continue
         if a[key] != b[key]:
             raise ValueError(f"{sample_id}: inconsistent {key}")
     files = [folder / f"{sample_id}.mp4" for folder in (reference, candidate)]
@@ -67,6 +69,7 @@ def compare(reference, candidate, sample_id):
     diff = left.astype(np.float64) - right
     preview_a, preview_b = a.get("first_playable"), b.get("first_playable")
     return dict(sample_id=sample_id, frames=frames, changed_frames=changed, max_rgb_error=peak,
+                baseline_precision=a["precision"], candidate_precision=b["precision"],
                 rgb_psnr_db=round(10 * math.log10(255**2 * pixels / errors), 3) if errors else None,
                 pcm_samples=left.shape[-1], pcm_equal=bool(np.array_equal(left, right)),
                 pcm_rmse=float(np.sqrt(np.mean(diff ** 2))), pcm_max_error=float(np.abs(diff).max()),
@@ -82,13 +85,15 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--sample", action="append")
     parser.add_argument("--strict", action="store_true", help="Fail on any decoded RGB or PCM difference")
+    parser.add_argument("--allow-precision-change", action="store_true",
+                        help="Compare quantization modes while still enforcing the same inputs, seed and frame layout")
     args = parser.parse_args()
     samples = args.sample or sorted(path.stem for path in args.candidate.glob("*.mp4"))
     if not samples:
         parser.error("No candidate videos to compare")
     failed = False
     for sample_id in samples:
-        report = compare(args.reference, args.candidate, sample_id)
+        report = compare(args.reference, args.candidate, sample_id, allow_precision_change=args.allow_precision_change)
         print(json.dumps(report, ensure_ascii=False), flush=True)
         failed |= bool(report["changed_frames"] or not report["pcm_equal"])
     if failed and args.strict:

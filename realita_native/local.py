@@ -19,6 +19,7 @@ from .models.transformer import CausalTransformer
 from .models.vae import VAEHandler
 from .pipeline import REFERENCE_NOISE_AUGMENTATION, SenseNovaRealitaPipeline
 from .speed import validate_speed_mode
+from .tensorpack import overlays
 from .weights import BlockPlacement, Checkpoint, find_quantized
 
 
@@ -123,7 +124,10 @@ class LocalPipeline(SenseNovaRealitaPipeline):
         if self.budget != resident_gib:
             report(f"当前可用显存 {available/2**30:.1f} GiB，自动改用逐块加载")
         resident_gib = self.budget
-        quant = {key: find_quantized(root, precision, key)
+        packs = overlays(precision)
+        if packs:
+            from .tensorcore import replace_linears, place_packed
+        quant = {key: find_quantized(root, "Q4_0" if packs else precision, key)
                  for key in ("dit", "text_encoder", "video_vae")}
         try:
             report("加载分词器与视觉文本编码器")
@@ -163,10 +167,16 @@ class LocalPipeline(SenseNovaRealitaPipeline):
             with init_empty_weights():
                 vae = AutoencoderKLMiniMaxH3.from_config(vc)
             groups = [f"decoder.transformer_blocks.{i}" for i in range(len(vae.decoder.transformer_blocks))]
+            video_source = Checkpoint(root / "vae", quant["video_vae"], fast_weights=fast_weights)
+            if "video_vae" in packs:
+                packed_vae = replace_linears(vae, video_source, root, packs["video_vae"], "video_vae", self.device)
+                groups = []
             self.placements.append(BlockPlacement(
-                vae, Checkpoint(root / "vae", quant["video_vae"], fast_weights=fast_weights), groups,
+                vae, video_source, groups,
                 self.device, torch.float32, before_load=self.check_interrupt))
             self.video_placement = self.placements[-1]
+            if "video_vae" in packs:
+                place_packed(self.video_placement, packed_vae, -1 if self.budget == -1 else 0, self.external_usage)
             handler.vae = vae.eval()
             handler.audio_vae = AutoencoderKLMiniMaxH3Audio.from_pretrained(
                 str(root / "audio_vae"), local_files_only=True, torch_dtype=torch.float32
@@ -181,12 +191,24 @@ class LocalPipeline(SenseNovaRealitaPipeline):
             transformer.cache_modulation = True
             for block in transformer.transformer_blocks:
                 block.adaln_proj = CachedModulation(block.adaln_proj)
-            groups.extend([name + ".adaln_proj.linear" for name in groups])
+            dit_source = Checkpoint(root / "transformer_realita", quant["dit"], fast_weights=fast_weights)
+            modulation = [name + ".adaln_proj.linear" for name in groups]
+            if "dit" in packs:
+                packed_dit = replace_linears(transformer, dit_source, root, packs["dit"], "dit", self.device)
+                groups = []
+            groups.extend(modulation)
             self.placements.append(BlockPlacement(
-                transformer, Checkpoint(root / "transformer_realita", quant["dit"], fast_weights=fast_weights), groups,
+                transformer, dit_source, groups,
                 self.device, self.dtype, keep_bytes=None if resident_gib == -1 else int(resident_gib * 2**30),
                 before_load=self.check_interrupt,
                 fp8_gemm=fp8_gemm, external_usage=self.external_usage))
+            if "dit" in packs:
+                place_packed(self.placements[-1], packed_dit, self.budget, self.external_usage)
+            if precision == "FP8" and fast_weights and self.budget == -1:
+                # Windows pread would otherwise read every non-resident layer
+                # from disk again for every denoising step and decode tile.
+                dit_source.host_limit = 12 << 30
+                video_source.host_limit = 3 << 30
             self.transformer = transformer.eval()
             self.set_speed_mode("off")
         except BaseException:
@@ -327,7 +349,7 @@ class LocalPipeline(SenseNovaRealitaPipeline):
             # activations after staging. Leave the larger KV reserve intact
             # and keep the conservative limit for larger spatial/context sizes.
             decoder_reserve = reserve
-            if (self.precision == "Q4_0" and self.budget == -1 and total >= 22 << 30
+            if (self.precision in ("Q4_0", "NVFP4") and self.budget == -1 and total >= 22 << 30
                     and self.initial_free >= 21 << 30 and plan.rows_per_frame <= 1024
                     and per_block <= 768 << 20):
                 decoder_reserve = 13 << 29
@@ -336,6 +358,15 @@ class LocalPipeline(SenseNovaRealitaPipeline):
             if self.speed_mode == "turbo" and free >= 6 * 2**30:
                 self.vae.tile_batch = 4
             free -= stats.get("inactive_split_bytes.all.current", 0)
+            # Small previews need far less attention workspace. Keep some
+            # full BF16 history on-device rather than re-uploading all 50
+            # layers each denoising step. Never apply to a shared board.
+            if (self.precision == "Q4_0" and self.budget == -1 and total >= 22 << 30
+                    and self.initial_free >= 21 << 30 and plan.rows_per_frame <= 160
+                    and per_block <= 144 << 20):
+                reserve = 5 << 30
+                if free > reserve + per_block:
+                    self.acceleration.add("small-canvas-kv")
         self.last_kv_gpu_blocks = max(0, min(cfg.num_layers, (free - reserve) // max(1, per_block)))
         return self.last_kv_gpu_blocks
 

@@ -10,6 +10,7 @@ import numpy as np
 import torch
 from safetensors import safe_open
 from torch import nn
+from .memory import host_cache_limit
 
 _unavailable_kernels = set()
 
@@ -67,6 +68,9 @@ class Checkpoint:
         indexes = list(directory.glob("*.safetensors.index.json"))
         self.files = {}
         self.handles = {}
+        self.host = {}
+        self.host_bytes = 0
+        self.host_limit = 0
         if indexes:
             self.files = {key: directory / file for key, file in
                           json.loads(indexes[0].read_text("utf-8"))["weight_map"].items()}
@@ -94,9 +98,19 @@ class Checkpoint:
     def has_row_scale(self, key):
         return self.fp8 and key in self.files and self.files.get(key + "_scale") == self.files[key]
 
+    def _read(self, key):
+        if key in self.host:
+            self.backends.add("FP8 host cache")
+            return self.host[key]
+        value = self._open(self.files[key]).get_tensor(key)
+        if (self.host_limit and self.host_bytes + value.nbytes <= self.host_limit
+                and ".adaln_proj." not in key and value.nbytes <= host_cache_limit(self.host_limit)):
+            self.host[key] = value
+            self.host_bytes += value.nbytes
+        return value
+
     def scaled_weight(self, key, device):
-        handle = self._open(self.files[key])
-        return (handle.get_tensor(key).to(device), handle.get_tensor(key+"_scale").to(device))
+        return (self._read(key).to(device), self._read(key+"_scale").to(device))
 
     def host_embedding(self, key, shape):
         # The published files retain the vocabulary in BF16 across precisions.
@@ -132,11 +146,10 @@ class Checkpoint:
             return value
         if key not in self.files:
             raise KeyError(f"{self.directory.name}: checkpoint has no tensor {key}")
-        handle = self._open(self.files[key])
-        value = handle.get_tensor(key).to(device=device, dtype=dtype)
+        value = self._read(key).to(device=device, dtype=dtype)
         scale_key = key + "_scale"
         if key.endswith(".weight") and self.files.get(scale_key) == self.files[key]:
-            scale = handle.get_tensor(scale_key).to(device=device, dtype=dtype)
+            scale = self._read(scale_key).to(device=device, dtype=dtype)
             value = value * scale
         return value
 
@@ -243,10 +256,13 @@ class BlockPlacement:
                 self.before_load()
             if compressed_budget and not group.endswith("adaln_proj.linear"):
                 source.cache_quantized(entries, device, compressed_budget)
-            size = sum(shape.numel() for _, _, _, shape in entries) * dtype.itemsize
+            size = sum(shape.numel() + shape[0] * 4 if isinstance(owner, FP8Linear) and field == "weight"
+                       else shape.numel() * dtype.itemsize for owner, field, _, shape in entries)
             if keep_bytes >= size and not group.endswith("adaln_proj.linear"):
                 self._load(entries)
                 self.resident_bytes += sum(module._parameters[name].nbytes for module, name, _, _ in entries)
+                self.resident_bytes += sum(m.row_scale.nbytes for m, name, _, _ in entries
+                                           if isinstance(m, FP8Linear) and name == "weight")
                 keep_bytes -= size
                 continue
             self.blocks.append(entries)
@@ -302,6 +318,8 @@ class BlockPlacement:
         self.source.packed.clear()
         self.source.gguf.clear()
         self.source.handles.clear()
+        self.source.host.clear()
+        self.source.host_bytes = 0
         self.source.reader = None
 
 

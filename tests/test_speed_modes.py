@@ -98,6 +98,23 @@ class SpeedTests(unittest.TestCase):
         self.assertTrue(torch.equal(_apply_rotary_emb(x, c, s), _rotate(x, c, s, used)))
         self.assertFalse(used)
 
+    def test_small_canvas_kv_requires_unshared_auto(self):
+        model = self.pipeline()
+        model.initial_free = 23 << 30
+        plan = SimpleNamespace(rows_per_frame=144, global_position_ids=torch.empty(300, 3),
+                               reference_position_ids=torch.empty(144, 3), num_chunks=7,
+                               prompt_token_tags=[torch.ones(128)])
+        model.set_speed_mode("auto")
+        with patch("realita_native.local.device_memory",return_value=(8 << 30,24 << 30)), \
+             patch.object(torch.cuda,"memory_stats",return_value={}), patch.object(model,"_cache_decoder",return_value=0):
+            self.assertGreater(model.kv_gpu_blocks(plan),0)
+            self.assertIn("small-canvas-kv",model.acceleration)
+            model.initial_free = 20 << 30
+            self.assertEqual(model.kv_gpu_blocks(plan),0)
+            model.initial_free = 23 << 30
+            model.budget = 0
+            self.assertEqual(model.kv_gpu_blocks(plan),0)
+
     def test_q4_decoder_uses_spare_vram_only_on_standard_canvas(self):
         model = self.pipeline()
         model.initial_free = 23 << 30

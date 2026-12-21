@@ -3,13 +3,14 @@ import json
 import math
 import threading
 from enum import StrEnum
+from .tensorpack import PROFILES
 
 
 FPS = 24
 FRAMES_PER_CHUNK = 17
 TAIL_FRAMES = 5
 DRIVING_RATE = 32000
-PRECISIONS = ("Auto", "FP8", "Q4_0", "Q6_K", "Q8_0", "BF16")
+PRECISIONS = ("Auto", "FP8", "Q4_0", "Q6_K", "Q8_0", "BF16", *PROFILES)
 
 
 def audio_target_frames(num_samples: int, sample_rate: int) -> int:

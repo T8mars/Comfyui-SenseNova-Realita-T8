@@ -64,7 +64,7 @@
     <section id="settings" class="page" hidden><div class="page-title"><div><h1>模型与设置</h1><p>复用已有权重，或把模型下载到容量充足的磁盘。</p></div></div>
       <div id="settingsLoading" class="hint" role="status"><span id="loadLabel">正在读取设置…</span><button id="retrySettings" class="text" hidden>重新读取</button></div><div class="settings-grid" inert><section class="card"><h2>本机目录</h2><label for="modelDir">基础模型目录</label><div class="inline"><input id="modelDir"><button data-browse="modelDir" class="quiet">浏览</button></div><p class="hint">选择含 transformer_realita 的文件夹。量化权重按官方仓库名放在其同级目录。</p>
         <label for="outputDir">视频输出目录</label><div class="inline"><input id="outputDir"><button data-browse="outputDir" class="quiet">浏览</button></div>
-        <label for="precision">权重精度</label><select id="precision"><option>Auto</option><option>Q4_0</option><option>FP8</option><option>BF16</option><option>Q6_K</option><option>Q8_0</option></select>
+        <label for="precision">权重精度</label><select id="precision"><option>Auto</option><option>Q4_0</option><option>FP8</option><option>BF16</option><option>Q6_K</option><option>Q8_0</option><optgroup label="实验 · 需本地转换包"><option>INT8_ConvRot</option><option>NVFP4</option><option>Q4_0+INT8_VAE</option><option>INT8_ConvRot+INT8_VAE</option><option>NVFP4+INT8_VAE</option></optgroup></select>
         <label for="speedMode">推理加速</label>
         <select id="speedMode" aria-describedby="speedHint">
           <option value="auto">自动加速（推荐）</option>
@@ -73,7 +73,7 @@
         </select>
         <p class="hint" id="speedHint">自动模式优先保持原有结果。极速模式保留原分辨率和四步采样，画面和声音可能有变化。可用相同种子与原始推理对比。</p>
         <label for="resident">DiT 常驻显存预算（GiB）</label><input id="resident" type="number" min="-1" max="256" step="0.5" value="-1"><p class="hint">-1 按当前空闲显存自动分配，0 逐块加载。也可填写具体 GiB 数。</p>
-          <label><input id="fastWeights" type="checkbox" checked> GGUF 融合解码与权重预取</label><p class="hint">按块加载时提前传输下一块权重。融合内核首次使用可能需要编译。</p>
+          <label><input id="fastWeights" type="checkbox" checked> 融合解码与权重预取</label><p class="hint">按块加载时提前传输下一块权重。FP8 自动预算可利用空闲内存缓存权重。实验格式需提前转换，可能改变画面或音色。</p>
           <label><input id="fp8Gemm" type="checkbox"> FP8 张量核矩阵乘（实验）</label><p class="hint">使用 FP8 权重时生效。激活也会量化，可能改变生成结果。</p>
           <div class="button-row"><button id="save" class="primary">保存设置</button><button id="reloadSettings" class="quiet" hidden>载入最新设置</button><button id="unload" class="quiet">释放模型</button><button id="quit" class="text">退出工作台</button></div></section>
         <section class="card"><h2>模型下载</h2><label for="downloadDir">权重存放目录</label><div class="inline"><input id="downloadDir"><button data-browse="downloadDir" class="quiet">浏览</button></div>

@@ -3,9 +3,9 @@
     "display_name": "Realita · 加载模型",
     "inputs": {
       "model": {"name": "已发现的模型"},
-      "precision": {"name": "权重格式"},
+      "precision": {"name": "权重格式", "tooltip": "INT8_ConvRot、NVFP4 及 +INT8_VAE 为实验选项，需要 Q4_0 配套文件和本地转换包。NVFP4 需要 Blackwell 或更新架构。"},
       "model_directory": {"name": "自选基础模型目录"},
-      "resident_gib": {"name": "DiT 常驻显存（GiB）", "tooltip": "-1 自动按当前空闲显存分配，0 逐块加载。提高预算可减少重复传输。"},
+      "resident_gib": {"name": "DiT 常驻显存（GiB）", "tooltip": "-1 自动按空闲显存分配，0 逐块加载，正数指定 DiT 权重预算。实际总显存还包含解码器和中间计算。"},
       "fast_weights": {"name": "GGUF 融合解码与权重预取"},
       "fp8_gemm": {"name": "FP8 张量核矩阵乘（实验）", "tooltip": "使用 FP8 权重时生效。激活也会量化，可能改变生成结果。"},
       "speed_mode": {"name": "推理加速", "tooltip": "auto 自动加速，优先保持原有结果。off 原始推理，可用相同种子对照。turbo 实验极速，保留原分辨率和四步采样，画面和声音可能有变化。"}

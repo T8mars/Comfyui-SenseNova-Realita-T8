@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-sensenova-realita-t8"
-version = "1.1.0"
-description = "Native SenseNova Realita audio-video generation from images, dialogue or speech. Includes live motion editing, three workflows, GGUF and FP8 support."
+version = "1.2.0"
+description = "Native SenseNova Realita audio-video generation with live motion editing, three workflows, GGUF, FP8 and optional NVFP4 and INT8 ConvRot projections."
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [{ name = "T8star" }]

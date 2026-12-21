@@ -19,6 +19,7 @@ if not PLUGIN.is_dir():
 sys.path[:0] = [str(ROOT / "desktop"), str(PLUGIN)]
 from app import create_app
 from realita_native.speed import SPEED_MODES
+from realita_native.tensorpack import PROFILES
 from realita_native.timeline import LiveCues
 from workspace import Workspace
 
@@ -55,6 +56,17 @@ class SpeedEntryTests(unittest.TestCase):
         reopened = Workspace(work.home)
         self.addCleanup(reopened.shutdown)
         self.assertEqual(reopened.settings(), updated.json())
+
+    def test_optional_precisions_in_studio(self):
+        work = Workspace(self.root / "data")
+        self.addCleanup(work.shutdown)
+        ui = (ROOT / "desktop/ui/index.html").read_text("utf-8")
+        for precision in PROFILES:
+            self.assertIn(f"<option>{precision}</option>", ui)
+            work.save_settings({"precision": precision})
+            self.assertEqual(work.settings()["precision"], precision)
+        with self.assertRaises(ValueError):
+            work.save_settings({"precision": "INT4-unknown"})
 
     def test_queue_snapshots_and_legacy_default(self):
         work = Workspace(self.root / "data")
@@ -115,6 +127,10 @@ class SpeedEntryTests(unittest.TestCase):
             sys.modules[spec.name] = plugin
             spec.loader.exec_module(plugin)
             loader = plugin.NODE_CLASS_MAPPINGS["RealitaModel"]()
+            choices = loader.INPUT_TYPES()["required"]["precision"][0]
+            for precision in PROFILES:
+                self.assertIn(precision, choices)
+                self.assertEqual(loader.load("自动发现", precision, str(self.root), -1)[0]["precision"], precision)
             options, metadata = loader.INPUT_TYPES()["optional"]["speed_mode"]
             self.assertEqual((tuple(options), metadata["default"]), (SPEED_MODES, "auto"))
             args = ("自动发现", "Q4_0", str(self.root), -1, False, False)
