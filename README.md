@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)　|　**By T8star**
 
-[ComfyUI Registry](https://registry.comfy.org/nodes/comfyui-sensenova-realita-t8) · [模型下载](https://huggingface.co/t8star/Comfy-SenseNova-Realita) · [示例工作流](example_workflows) · [Windows 工作台](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest)
+[ComfyUI Registry](https://registry.comfy.org/nodes/comfyui-sensenova-realita-t8) · [模型下载](https://huggingface.co/t8star/Comfy-SenseNova-Realita) · [加速权重下载](#tensorcore) · [示例工作流](example_workflows) · [Windows 工作台](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest)
 
 一张参考图，三种有声视频生成方式。8 个原生节点在 ComfyUI 进程内执行推理，支持实时预览、分段动作、批量生成和中途停止。也可以独立运行粉白色的 Realita Studio。
 
@@ -63,19 +63,52 @@ python tools/stabilize_portrait.py input.mp4 output.mp4 --strength 1.0
 
 建议先用 `resident_gib=-1`。显存不足时设为 0，可减少额外缓存。不同显卡和依赖版本可用的优化不同。生成节点返回的 JSON 中，`acceleration` 列出实际使用的优化，`elapsed_seconds` 和 `first_preview_seconds` 分别记录推理总耗时和首次有声预览耗时。关闭预览时后者为空。
 
-### 本地实验精度
+### TensorCore
 
-默认的自动选择仍然优先使用 Q4_0。只有手动选择 `INT8_ConvRot`、`NVFP4` 或带 `+INT8_VAE` 的精度时才会使用额外权重。需要 Q4_0 基础包、对应的本地转换目录和带 CUDA 扩展的 comfy-kitchen（实测版本 0.2.43）。NVFP4 需要 Blackwell 或更新架构。节点下载器不包含实验权重，工作台自动更新也不会安装额外依赖。
+**RTX 50 系用户已有完整 Q4_0 包时，可直接下载 [NVFP4 主模型和 INT8 视频解码器的加速权重](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore)，共 13.26 GB。** 无需下载 BF16 或自行转换。常规 Q4_0、FP8 和肤色稳定都可以跳过这一步。
 
-先准备完整的未量化主模型和视频 VAE 分片。在[完整源码](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8)或 GitHub 节点 ZIP 解压目录中运行以下命令，将模型路径换为实际基础目录。转换和推理各自使用的 Python 环境都需要匹配的 CUDA 扩展。
+这些是 T8star 从原始权重转换的注意力和前馈层权重，需配合完整的 Q4_0 包使用。首次安装请先按上文运行 `python install_models.py --source t8star --precision Q4_0`。该脚本只下载基础包。NVFP4 需要 Blackwell 或更新架构。所有下列选项都需要推理环境中的 comfy-kitchen 支持 CUDA（实测 0.2.43），工作台自动更新不会安装此扩展。
+
+| `precision` | 需要下载的子目录 | 额外下载量 |
+| --- | --- | ---: |
+| **`NVFP4+INT8_VAE`** | [`dit_NVFP4`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_NVFP4) + [`vae_INT8_ConvRot`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/vae_INT8_ConvRot) | **13.26 GB** |
+| `NVFP4` | `dit_NVFP4` | 10.84 GB |
+| `Q4_0+INT8_VAE` | `vae_INT8_ConvRot` | 2.42 GB |
+| `INT8_ConvRot` | [`dit_INT8_ConvRot`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_INT8_ConvRot) | 19.28 GB |
+| `INT8_ConvRot+INT8_VAE` | `dit_INT8_ConvRot` + `vae_INT8_ConvRot` | 21.70 GB |
+
+**下载示例**　在 PowerShell 中运行下面的命令。需要先安装 [Hugging Face 命令行工具](https://huggingface.co/docs/huggingface_hub/guides/cli)（`hf`）。把 `$models` 换成已有模型的上级目录，Studio 用户填整合包下的 `models`。其他组合按表调整前两个 `--include`，保留许可、声明和[校验清单](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/SHA256SUMS.txt)。已有完整转换包可直接复用。
+
+```powershell
+$models = "D:\ComfyUI\models\sensenova_realita"
+$tc = "SenseNova-Realita-V1.0-TensorCore"
+hf download t8star/Comfy-SenseNova-Realita --local-dir "$models" --include "$tc/dit_NVFP4/*" --include "$tc/vae_INT8_ConvRot/*" --include "$tc/LICENSE" --include "$tc/NOTICE" --include "$tc/SHA256SUMS.txt"
+```
+
+```text
+models/sensenova_realita/  (ComfyUI)  ·  models/  (Studio)
+├── SenseNova-Realita-V1.0/
+├── SenseNova-Realita-V1.0-GGUF/
+└── SenseNova-Realita-V1.0-TensorCore/
+    ├── dit_NVFP4/        (index.json + 00…49.safetensors)
+    └── vae_INT8_ConvRot/ (index.json + 00…35.safetensors)
+```
+
+**启用**　在「Realita · 加载模型」或 Studio「模型与设置」中仍选 `SenseNova-Realita-V1.0` 基础目录，手动将 `precision` 设为 `NVFP4+INT8_VAE`，建议先用 `resident_gib=-1`。`Auto` 仍优先 Q4_0，单开 `turbo` 不会切换精度。运行后查看 `weight_kernels` 确认实际使用的内核。量化可能改变画面或声音，提速幅度取决于显卡、显存和分辨率，建议用相同素材与种子先试短片。
+
+<details><summary>可选：从原始权重自行转换</summary>
+
+准备未量化的主模型和视频 VAE 分片，在完整仓库或 GitHub 节点 ZIP 解压目录执行下方命令。替换为实际基础目录，转换环境也需要带 CUDA 的 comfy-kitchen。
 
 ```shell
 python tools/convert_realita.py --model models/SenseNova-Realita-V1.0 --format NVFP4 --format VAE_INT8
 ```
 
-此组合另需约 12.35 GiB 磁盘空间。生成的 `SenseNova-Realita-V1.0-TensorCore` 与基础目录并列。已有的转换目录会保留。加载时仍选择基础目录，精度选择 `NVFP4+INT8_VAE`，建议 `resident_gib=-1`。如果只转换 INT8 主模型，可单独运行 `--format INT8_ConvRot`。常规 Q4_0 与 FP8 用户可以跳过转换。
+只转换 INT8 主模型可改用 `--format INT8_ConvRot`。转换器会在基础目录旁创建 `-TensorCore` 目录，若目标子目录已存在则停止。
 
-主模型和视频解码器各自替换注意力与前馈网络的线性层。量化会影响输出，不同显存容量与分辨率下速度也可能下降。先用相同种子对照短片，再决定是否用于长视频。查看运行信息的 `weight_kernels` 可核对实际内核。
+</details>
+
+### 命令行
 
 从 GitHub 克隆完整仓库后，也可在仓库根目录使用命令行。将示例中的模型目录和清单路径换成本机路径，使用新的输出目录。对照测试请保持显存预算、种子和素材一致。以下命令使用 Python 3.11 或更高版本。
 

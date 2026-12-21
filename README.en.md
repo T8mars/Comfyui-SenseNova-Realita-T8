@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　|　**By T8star**
 
-[ComfyUI Registry](https://registry.comfy.org/nodes/comfyui-sensenova-realita-t8) · [Model files](https://huggingface.co/t8star/Comfy-SenseNova-Realita) · [Example workflows](example_workflows) · [Windows Studio](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest)
+[ComfyUI Registry](https://registry.comfy.org/nodes/comfyui-sensenova-realita-t8) · [Model files](https://huggingface.co/t8star/Comfy-SenseNova-Realita) · [Acceleration packs](#tensorcore) · [Example workflows](example_workflows) · [Windows Studio](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest)
 
 Animate a reference image with speech and motion. Eight native nodes run inference inside ComfyUI with live previews, editable motion segments, batch generation and interruption support. Realita Studio also runs independently on Windows.
 
@@ -63,17 +63,50 @@ Select `speed_mode` in the model loader. Existing workflows default to `auto`. A
 
 Start with `resident_gib=-1`. Use 0 to limit additional caching on smaller GPUs. The generation receipt lists the active optimizations in `acceleration`. Compare `elapsed_seconds` and `first_preview_seconds` with the same inputs, seed, VRAM budget and preview setting. The preview time is null when no preview is produced.
 
-### Optional local quantization
+### TensorCore
 
-Auto still prefers Q4_0. The experimental `NVFP4`, `INT8_ConvRot` and `+INT8_VAE` options require the Q4_0 bundle and extra projection weights. Use a CUDA-enabled build of comfy-kitchen in both the conversion and inference environments (tested with 0.2.43). NVFP4 requires Blackwell or newer. Studio updates leave the Python runtime unchanged.
+**On an RTX 50 series GPU with the full Q4_0 bundle installed, download the [NVFP4 transformer and INT8 video decoder packs](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore) for an extra 13.26 GB.** You can skip BF16 and local conversion. Standard Q4_0, FP8 and portrait color stabilization work without these packs.
 
-To prepare `NVFP4+INT8_VAE`, obtain the original unquantized transformer and video VAE shards. From the full repository or the extracted GitHub node ZIP, substitute the path of your base model and run the following command.
+T8star converted the attention and feed-forward projections from the original weights. All options below require the full Q4_0 bundle. On a fresh install, first run `python install_models.py --source t8star --precision Q4_0` as shown above. That command installs the base bundle only. NVFP4 requires Blackwell or newer. Use a CUDA-enabled build of comfy-kitchen in the inference environment (tested with 0.2.43). Studio updates leave the Python runtime unchanged.
+
+| `precision` | Required subfolders | Extra download |
+| --- | --- | ---: |
+| **`NVFP4+INT8_VAE`** | [`dit_NVFP4`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_NVFP4) + [`vae_INT8_ConvRot`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/vae_INT8_ConvRot) | **13.26 GB** |
+| `NVFP4` | `dit_NVFP4` | 10.84 GB |
+| `Q4_0+INT8_VAE` | `vae_INT8_ConvRot` | 2.42 GB |
+| `INT8_ConvRot` | [`dit_INT8_ConvRot`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_INT8_ConvRot) | 19.28 GB |
+| `INT8_ConvRot+INT8_VAE` | `dit_INT8_ConvRot` + `vae_INT8_ConvRot` | 21.70 GB |
+
+**Download**　Run this example in PowerShell with the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli) (`hf`) installed. Set `$models` to the parent of your existing base folder. For Studio, use its `models` directory. For other combinations, adjust the first two `--include` options using the table and keep the license, notice and [checksums](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/SHA256SUMS.txt). Reuse any complete packs you already have.
+
+```powershell
+$models = "D:\ComfyUI\models\sensenova_realita"
+$tc = "SenseNova-Realita-V1.0-TensorCore"
+hf download t8star/Comfy-SenseNova-Realita --local-dir "$models" --include "$tc/dit_NVFP4/*" --include "$tc/vae_INT8_ConvRot/*" --include "$tc/LICENSE" --include "$tc/NOTICE" --include "$tc/SHA256SUMS.txt"
+```
+
+```text
+models/sensenova_realita/  (ComfyUI)  ·  models/  (Studio)
+├── SenseNova-Realita-V1.0/
+├── SenseNova-Realita-V1.0-GGUF/
+└── SenseNova-Realita-V1.0-TensorCore/
+    ├── dit_NVFP4/        (index.json + 00…49.safetensors)
+    └── vae_INT8_ConvRot/ (index.json + 00…35.safetensors)
+```
+
+**Enable**　In the ComfyUI model loader or Studio settings, select the existing `SenseNova-Realita-V1.0` base folder. Set `precision` to `NVFP4+INT8_VAE` manually and start with `resident_gib=-1`. Auto still prefers Q4_0. Selecting `turbo` alone leaves the precision unchanged. Check `weight_kernels` in the run report. Quantization can change the video and audio. Speed depends on GPU, VRAM and resolution, so compare short clips with the same inputs and seed.
+
+<details><summary>Optional local conversion from original weights</summary>
+
+Obtain the unquantized transformer and video VAE shards. Use a CUDA-enabled build of comfy-kitchen in the conversion environment. Run this command from the full repository or extracted GitHub node ZIP with the path to your base model.
 
 ```shell
 python tools/convert_realita.py --model models/SenseNova-Realita-V1.0 --format NVFP4 --format VAE_INT8
 ```
 
-Allow about 12.35 GiB of extra disk space. The converter creates a sibling folder ending in `-TensorCore` and refuses to overwrite existing packs. Select the original base folder and the new precision in Studio or ComfyUI. For the INT8 transformer alone, use `--format INT8_ConvRot`. The optional packs replace attention and feed-forward projections. They can change the generated video and audio. Check `weight_kernels` in the receipt to identify the active kernels.
+For the INT8 transformer alone, use `--format INT8_ConvRot`. The converter creates a sibling folder ending in `-TensorCore` and stops if a target pack directory already exists.
+
+</details>
 
 ### Command line
 

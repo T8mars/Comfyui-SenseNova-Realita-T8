@@ -10,6 +10,8 @@
 python install_models.py --precision Q4_0
 ```
 
+可选的 `NVFP4`、`INT8_ConvRot` 和 `+INT8_VAE` 加速权重需另行下载。已有完整 Q4_0 包可直接按[精度与下载目录对照表](../README.md#tensorcore)补齐所需子目录。加载时仍选基础目录，手动指定精度。
+
 打开 example_workflows 中对应的图，选择自己的图片与音频即可运行。以下命令可安装图中预置的官方素材。
 
 ```shell
