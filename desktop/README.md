@@ -14,7 +14,42 @@
 
 本软件使用 MiniMax H3 衍生模型。使用前请阅读随附的 MiniMax-H3-LICENSE.txt，特别是第 V 节及附件 A。许可地域排除欧盟、英国、韩国和美国。仅使用获授权的素材并明确标注 AI 生成内容。
 
-将整合包完整解压到可写目录，双击「启动工作台.cmd」。Windows NVIDIA 版使用随包的 CUDA Python 环境。首次使用在「模型与设置」选择含 transformer_realita 的基础模型目录，或选择精度后下载缺少的文件。权重、输出、日志可放在非系统盘。
+## 工作台模型路径
+
+将整合包完整解压到可写目录，双击「启动工作台.cmd」。单文件完整离线包已内置 Q4_0 和三个加速单文件。只有程序更新包时，请保留原整合包的运行环境和模型。
+
+| 操作 | 默认位置 |
+| --- | --- |
+| 下载目录 | `Realita-Studio-Windows/models/`，与 `启动工作台.cmd` 同级 |
+| 「模型与设置」中的模型目录 | `Realita-Studio-Windows/models/SenseNova-Realita-V1.0/`，打开后能看到 `transformer_realita/config.json` |
+| Q4_0 的三个 GGUF 子目录 | `Realita-Studio-Windows/models/SenseNova-Realita-V1.0-GGUF/` 下的 `dit/`、`text_encoder/`、`video_vae/` |
+| 可选加速权重 | `Realita-Studio-Windows/models/SenseNova-Realita-V1.0-TensorCore/` |
+
+下面是 `Realita-Studio-Windows/models/` 中的关键文件。请保留基础包内其他文件。普通 Q4_0 只用前两个目录，第三个目录按所选精度添加。
+
+```text
+SenseNova-Realita-V1.0/
+├── transformer_realita/config.json
+├── text_encoder/model-00014-of-00014.safetensors
+├── audio_vae/diffusion_pytorch_model.safetensors
+├── processor/
+├── tokenizer/
+└── vae/
+SenseNova-Realita-V1.0-GGUF/
+├── dit/SenseNova-Realita-V1.0-DiT-Q4_0.gguf
+├── text_encoder/SenseNova-Realita-V1.0-TextEncoder-Q4_0.gguf
+└── video_vae/SenseNova-Realita-V1.0-VideoVAE-Q4_0.gguf
+SenseNova-Realita-V1.0-TensorCore/
+├── Realita-DiT-NVFP4.safetensors
+├── Realita-DiT-INT8-ConvRot.safetensors
+└── Realita-VAE-INT8-ConvRot.safetensors
+```
+
+RTX 50 系可先试 `NVFP4+INT8_VAE`，需要 `Realita-DiT-NVFP4.safetensors` 和 `Realita-VAE-INT8-ConvRot.safetensors`。将两个文件直接放进 `SenseNova-Realita-V1.0-TensorCore/`，在「模型与设置」手动选择精度并保存。原版 v1.3.0 使用单文件前请按[说明安装补丁](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/README.md)。已有旧分片也可以继续使用，保留各自的子目录、`index.json` 和全部分片。
+
+要与 ComfyUI 共用一份模型，可以把工作台的模型目录改为 `ComfyUI/models/sensenova_realita/SenseNova-Realita-V1.0/` 的实际路径，下载目录设为它的上级目录。详见[精度与文件对照表](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/README.md)。
+
+## 生成视频
 
 打开「生成工作台」，选择一种生成方式，拖入图片和对应音频，填写人物场景及动作。使用「载入官方示例」可获取该模式的示例素材。「快速试片」取首段动作生成 22 帧小画幅有声视频，「生成视频」按当前完整时间线加入队列。首个可解码的有声片段出来后可在右侧播放，运行中的「下一块动作」只修改尚未开始的块。结果可在「队列与历史」查看或复用。参考图与声音只用于本机推理。
 

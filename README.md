@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)　|　**By T8star**
 
-[ComfyUI Registry](https://registry.comfy.org/nodes/comfyui-sensenova-realita-t8) · [模型下载](https://huggingface.co/t8star/Comfy-SenseNova-Realita) · [加速权重下载](#tensorcore) · [示例工作流](example_workflows) · [Windows 工作台](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest)
+[ComfyUI Registry](https://registry.comfy.org/nodes/comfyui-sensenova-realita-t8) · [模型下载](https://huggingface.co/t8star/Comfy-SenseNova-Realita) · [模型路径](#模型路径) · [加速权重下载](#tensorcore) · [示例工作流](example_workflows) · [Windows 工作台](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest)
 
 一张参考图，三种有声视频生成方式。8 个原生节点在 ComfyUI 进程内执行推理，支持实时预览、分段动作、批量生成和中途停止。也可以独立运行粉白色的 Realita Studio。
 
@@ -37,6 +37,55 @@ python -m pip install -r requirements.txt
 
 </details>
 
+## 模型路径
+
+**下载时选上级目录，加载时再进入 `SenseNova-Realita-V1.0`。** 下表按默认安装位置举例。Studio 的 `models` 与 `启动工作台.cmd` 在同一层。已有完整单文件离线整合包，直接启动即可。
+
+| 使用环境 | 下载到这里（`--models` 或 `--local-dir`） | 加载模型时选这里 |
+| --- | --- | --- |
+| ComfyUI | `ComfyUI/models/sensenova_realita/` | `ComfyUI/models/sensenova_realita/SenseNova-Realita-V1.0/` |
+| Realita Studio | `Realita-Studio-Windows/models/` | `Realita-Studio-Windows/models/SenseNova-Realita-V1.0/` |
+
+- **ComfyUI**　默认路径可用「自动发现」。手动指定时，在「Realita · 加载模型」的 `model_directory` 填入上表第三列的完整本机路径。
+- **Studio**　在「模型与设置」中选择第三列的基础目录并保存。两端共用一套权重时，指向同一个基础目录即可。
+
+**加速单文件放在哪里**　保留原文件名，直接放到对应目录下。
+
+- ComfyUI　`ComfyUI/models/sensenova_realita/SenseNova-Realita-V1.0-TensorCore/`
+- Studio　`Realita-Studio-Windows/models/SenseNova-Realita-V1.0-TensorCore/`
+
+**检查目录结构**　打开表中第二列的文件夹，应能看到并列的基础目录和 GGUF 目录。普通 Q4_0 只需要前两个目录。使用加速精度时再加第三个目录，按需选文件。下图只列出关键文件，请保留基础包里的其他文件。
+
+```text
+SenseNova-Realita-V1.0/
+├── transformer_realita/config.json
+├── text_encoder/model-00014-of-00014.safetensors
+├── audio_vae/diffusion_pytorch_model.safetensors
+├── processor/
+├── tokenizer/
+└── vae/
+SenseNova-Realita-V1.0-GGUF/
+├── dit/SenseNova-Realita-V1.0-DiT-Q4_0.gguf
+├── text_encoder/SenseNova-Realita-V1.0-TextEncoder-Q4_0.gguf
+└── video_vae/SenseNova-Realita-V1.0-VideoVAE-Q4_0.gguf
+SenseNova-Realita-V1.0-TensorCore/
+├── Realita-DiT-NVFP4.safetensors
+├── Realita-DiT-INT8-ConvRot.safetensors
+└── Realita-VAE-INT8-ConvRot.safetensors
+```
+
+**选对目录的标志**　打开加载器选中的目录，应直接看到 `transformer_realita/config.json`。如果看到的是三个并列的模型文件夹，再进入 `SenseNova-Realita-V1.0`。单文件无需另建子目录或配 `index.json`。
+
+**旧分片也能用**　同一组件选一种格式即可。原版 v1.3.0 使用单文件前需安装[兼容补丁](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-v1.3.0-single-loader.zip)。已内置单文件支持的整合包无需补丁。
+
+| 单文件 | 对应的旧分片目录（同在 `-TensorCore` 下） | 目录内须保留 |
+| --- | --- | --- |
+| `Realita-DiT-NVFP4.safetensors` | [`dit_NVFP4/`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_NVFP4) | `index.json` + `00.safetensors` – `49.safetensors` |
+| `Realita-DiT-INT8-ConvRot.safetensors` | [`dit_INT8_ConvRot/`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_INT8_ConvRot) | `index.json` + `00.safetensors` – `49.safetensors` |
+| `Realita-VAE-INT8-ConvRot.safetensors` | [`vae_INT8_ConvRot/`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/vae_INT8_ConvRot) | `index.json` + `00.safetensors` – `35.safetensors` |
+
+**其他基础精度**　Q6_K、Q8_0 使用相同的三个 GGUF 子目录，下载对应精度的三件套。FP8 的[三个文件](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-FP8)放在与基础目录并列的 `SenseNova-Realita-V1.0-FP8/`。BF16 使用完整基础目录。TensorCore 加速组合仍需要 Q4_0。
+
 ## 肤色稳定
 
 三种视频生成节点和批量清单节点均可开启「肤色稳定」(`skin_stabilization`)。工作台在「模型与设置」中保存后对新任务生效。默认关闭，旧工作流无需修改。强度 `skin_strength` 取 0 到 1.25，建议从 1 开始。数值越低，保留的自然色彩变化越多，0 跳过处理。
@@ -65,19 +114,27 @@ python tools/stabilize_portrait.py input.mp4 output.mp4 --strength 1.0
 
 ### TensorCore
 
-**RTX 50 系用户已有完整 Q4_0 包时，可直接下载 [NVFP4 主模型和 INT8 视频解码器的加速权重](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore)，共 13.26 GB。** 无需下载 BF16 或自行转换。常规 Q4_0、FP8 和肤色稳定都可以跳过这一步。
+**RTX 50 系用户已有完整 Q4_0 时，推荐 `NVFP4+INT8_VAE`，额外下载 13.26 GB。** 两种格式的放置位置见[模型路径](#模型路径)。原版 v1.3.0 可以继续使用旧分片，使用单文件前请按[说明安装兼容补丁](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/README.md)。
 
-这些是 T8star 从原始权重转换的注意力和前馈层权重，需配合完整的 Q4_0 包使用。首次安装请先按上文运行 `python install_models.py --source t8star --precision Q4_0`。该脚本只下载基础包。NVFP4 需要 Blackwell 或更新架构。所有下列选项都需要推理环境中的 comfy-kitchen 支持 CUDA（实测 0.2.43），工作台自动更新不会安装此扩展。
-
-| `precision` | 需要下载的子目录 | 额外下载量 |
+| `precision` | 所需单文件 | 额外下载量 |
 | --- | --- | ---: |
-| **`NVFP4+INT8_VAE`** | [`dit_NVFP4`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_NVFP4) + [`vae_INT8_ConvRot`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/vae_INT8_ConvRot) | **13.26 GB** |
-| `NVFP4` | `dit_NVFP4` | 10.84 GB |
-| `Q4_0+INT8_VAE` | `vae_INT8_ConvRot` | 2.42 GB |
-| `INT8_ConvRot` | [`dit_INT8_ConvRot`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_INT8_ConvRot) | 19.28 GB |
-| `INT8_ConvRot+INT8_VAE` | `dit_INT8_ConvRot` + `vae_INT8_ConvRot` | 21.70 GB |
+| **`NVFP4+INT8_VAE`** | [`Realita-DiT-NVFP4.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-DiT-NVFP4.safetensors) + [`Realita-VAE-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-VAE-INT8-ConvRot.safetensors) | **13.26 GB** |
+| `NVFP4` | [`Realita-DiT-NVFP4.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-DiT-NVFP4.safetensors) | 10.84 GB |
+| `Q4_0+INT8_VAE` | [`Realita-VAE-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-VAE-INT8-ConvRot.safetensors) | 2.42 GB |
+| `INT8_ConvRot` | [`Realita-DiT-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-DiT-INT8-ConvRot.safetensors) | 19.28 GB |
+| `INT8_ConvRot+INT8_VAE` | [`Realita-DiT-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-DiT-INT8-ConvRot.safetensors) + [`Realita-VAE-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-VAE-INT8-ConvRot.safetensors) | 21.70 GB |
 
-**下载示例**　在 PowerShell 中运行下面的命令。需要先安装 [Hugging Face 命令行工具](https://huggingface.co/docs/huggingface_hub/guides/cli)（`hf`）。把 `$models` 换成已有模型的上级目录，Studio 用户填整合包下的 `models`。其他组合按表调整前两个 `--include`，保留许可、声明和[校验清单](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/SHA256SUMS.txt)。已有完整转换包可直接复用。
+NVFP4 需要 Blackwell 或更新架构。以上五种组合均需带 CUDA 扩展的 comfy-kitchen（实测 0.2.43），工作台程序更新不会安装额外依赖。基础包下载脚本不含加速权重。常规 Q4_0、FP8 和肤色稳定可跳过这一步。
+
+**下载单文件**　在 PowerShell 中使用 [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli)。将 `$models` 换成上方对应的下载目录，Studio 用户例如 `D:\Realita-Studio-Windows\models`。下面命令只下载第一行的两个权重、许可、声明和[单文件校验清单](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/SHA256SUMS-single.txt)。其他组合按表调整前两个 `--include`。
+
+```powershell
+$models = "D:\ComfyUI\models\sensenova_realita"
+$tc = "SenseNova-Realita-V1.0-TensorCore"
+hf download t8star/Comfy-SenseNova-Realita --local-dir "$models" --include "$tc/Realita-DiT-NVFP4.safetensors" --include "$tc/Realita-VAE-INT8-ConvRot.safetensors" --include "$tc/LICENSE" --include "$tc/NOTICE" --include "$tc/SHA256SUMS-single.txt"
+```
+
+<details><summary>原版 v1.3.0 未安装补丁时，点此下载同一组合的旧分片</summary>
 
 ```powershell
 $models = "D:\ComfyUI\models\sensenova_realita"
@@ -85,14 +142,9 @@ $tc = "SenseNova-Realita-V1.0-TensorCore"
 hf download t8star/Comfy-SenseNova-Realita --local-dir "$models" --include "$tc/dit_NVFP4/*" --include "$tc/vae_INT8_ConvRot/*" --include "$tc/LICENSE" --include "$tc/NOTICE" --include "$tc/SHA256SUMS.txt"
 ```
 
-```text
-models/sensenova_realita/  (ComfyUI)  ·  models/  (Studio)
-├── SenseNova-Realita-V1.0/
-├── SenseNova-Realita-V1.0-GGUF/
-└── SenseNova-Realita-V1.0-TensorCore/
-    ├── dit_NVFP4/        (index.json + 00…49.safetensors)
-    └── vae_INT8_ConvRot/ (index.json + 00…35.safetensors)
-```
+保留两个子目录及各自的 `index.json` 和全部分片。[分片校验清单](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/SHA256SUMS.txt)
+
+</details>
 
 **启用**　在「Realita · 加载模型」或 Studio「模型与设置」中仍选 `SenseNova-Realita-V1.0` 基础目录，手动将 `precision` 设为 `NVFP4+INT8_VAE`，建议先用 `resident_gib=-1`。`Auto` 仍优先 Q4_0，单开 `turbo` 不会切换精度。运行后查看 `weight_kernels` 确认实际使用的内核。量化可能改变画面或声音，提速幅度取决于显卡、显存和分辨率，建议用相同素材与种子先试短片。
 

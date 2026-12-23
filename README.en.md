@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　|　**By T8star**
 
-[ComfyUI Registry](https://registry.comfy.org/nodes/comfyui-sensenova-realita-t8) · [Model files](https://huggingface.co/t8star/Comfy-SenseNova-Realita) · [Acceleration packs](#tensorcore) · [Example workflows](example_workflows) · [Windows Studio](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest)
+[ComfyUI Registry](https://registry.comfy.org/nodes/comfyui-sensenova-realita-t8) · [Model files](https://huggingface.co/t8star/Comfy-SenseNova-Realita) · [Model paths](#model-paths) · [Acceleration packs](#tensorcore) · [Example workflows](example_workflows) · [Windows Studio](https://github.com/T8mars/Comfyui-SenseNova-Realita-T8/releases/latest)
 
 Animate a reference image with speech and motion. Eight native nodes run inference inside ComfyUI with live previews, editable motion segments, batch generation and interruption support. Realita Studio also runs independently on Windows.
 
@@ -37,6 +37,55 @@ The installer writes to `ComfyUI/models/sensenova_realita/`. For existing weight
 
 </details>
 
+## Model paths
+
+**Download to the parent directory, then select `SenseNova-Realita-V1.0` in the loader.** Studio's `models` folder sits beside `启动工作台.cmd`. The full single-file offline bundle already includes the weights.
+
+| App | Download here (`--models` / `--local-dir`) | Select this folder in the loader |
+| --- | --- | --- |
+| ComfyUI | `ComfyUI/models/sensenova_realita/` | `ComfyUI/models/sensenova_realita/SenseNova-Realita-V1.0/` |
+| Realita Studio | `Realita-Studio-Windows/models/` | `Realita-Studio-Windows/models/SenseNova-Realita-V1.0/` |
+
+- **ComfyUI**　Use automatic discovery at the default location. For a custom location, enter the full path from the last column in `model_directory` on the Realita model loader.
+- **Studio**　Select the base folder in Model & Settings and save. Both apps can point to the same base folder.
+
+**Where to put acceleration files**　Place your chosen `.safetensors` directly in the applicable folder.
+
+- ComfyUI　`ComfyUI/models/sensenova_realita/SenseNova-Realita-V1.0-TensorCore/`
+- Studio　`Realita-Studio-Windows/models/SenseNova-Realita-V1.0-TensorCore/`
+
+**Check the layout**　Open the download folder in the middle column. Q4_0 needs the first two sibling folders. Add the third for acceleration and download only the files required by your precision. The tree shows key files only. Keep every file installed with the base bundle.
+
+```text
+SenseNova-Realita-V1.0/
+├── transformer_realita/config.json
+├── text_encoder/model-00014-of-00014.safetensors
+├── audio_vae/diffusion_pytorch_model.safetensors
+├── processor/
+├── tokenizer/
+└── vae/
+SenseNova-Realita-V1.0-GGUF/
+├── dit/SenseNova-Realita-V1.0-DiT-Q4_0.gguf
+├── text_encoder/SenseNova-Realita-V1.0-TextEncoder-Q4_0.gguf
+└── video_vae/SenseNova-Realita-V1.0-VideoVAE-Q4_0.gguf
+SenseNova-Realita-V1.0-TensorCore/
+├── Realita-DiT-NVFP4.safetensors
+├── Realita-DiT-INT8-ConvRot.safetensors
+└── Realita-VAE-INT8-ConvRot.safetensors
+```
+
+The selected folder should contain `transformer_realita/config.json`. If it contains three sibling model folders, go one level deeper into `SenseNova-Realita-V1.0`. Single files need no nested folder or `index.json`.
+
+**Legacy shards**　Use one format per component. Stock v1.3.0 reads the indexed shards in the table. To use single files on stock v1.3.0, install the [compatibility patch](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-v1.3.0-single-loader.zip) first. The single-file offline edition already includes this support.
+
+| Single file | Equivalent legacy folder inside `-TensorCore` | Required shard files |
+| --- | --- | --- |
+| `Realita-DiT-NVFP4.safetensors` | [`dit_NVFP4/`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_NVFP4) | `index.json` + `00.safetensors` – `49.safetensors` |
+| `Realita-DiT-INT8-ConvRot.safetensors` | [`dit_INT8_ConvRot/`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_INT8_ConvRot) | `index.json` + `00.safetensors` – `49.safetensors` |
+| `Realita-VAE-INT8-ConvRot.safetensors` | [`vae_INT8_ConvRot/`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/vae_INT8_ConvRot) | `index.json` + `00.safetensors` – `35.safetensors` |
+
+**Other base formats**　For Q6_K or Q8_0, use the matching set of three GGUF files in the same subfolders. For FP8, keep all three [FP8 files](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-FP8) in the sibling folder `SenseNova-Realita-V1.0-FP8/`. BF16 uses the full base folder. The TensorCore combinations below require Q4_0.
+
 ## Portrait color stabilization
 
 Enable `skin_stabilization` on a video generation or manifest node, or save the option in Studio settings before queuing new jobs. It defaults to off for existing workflows. Start with `skin_strength=1.0` and adjust between 0 and 1.25. Zero bypasses the correction.
@@ -65,19 +114,27 @@ Start with `resident_gib=-1`. Use 0 to limit additional caching on smaller GPUs.
 
 ### TensorCore
 
-**On an RTX 50 series GPU with the full Q4_0 bundle installed, download the [NVFP4 transformer and INT8 video decoder packs](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore) for an extra 13.26 GB.** You can skip BF16 and local conversion. Standard Q4_0, FP8 and portrait color stabilization work without these packs.
+**On an RTX 50 series GPU with the complete Q4_0 bundle, select `NVFP4+INT8_VAE` for a 13.26 GB download.** The [model paths](#model-paths) section shows both formats. Stock v1.3.0 users can keep the original shards or [install the single-file patch](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/README.md) first.
 
-T8star converted the attention and feed-forward projections from the original weights. All options below require the full Q4_0 bundle. On a fresh install, first run `python install_models.py --source t8star --precision Q4_0` as shown above. That command installs the base bundle only. NVFP4 requires Blackwell or newer. Use a CUDA-enabled build of comfy-kitchen in the inference environment (tested with 0.2.43). Studio updates leave the Python runtime unchanged.
-
-| `precision` | Required subfolders | Extra download |
+| `precision` | Required single files | Extra download |
 | --- | --- | ---: |
-| **`NVFP4+INT8_VAE`** | [`dit_NVFP4`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_NVFP4) + [`vae_INT8_ConvRot`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/vae_INT8_ConvRot) | **13.26 GB** |
-| `NVFP4` | `dit_NVFP4` | 10.84 GB |
-| `Q4_0+INT8_VAE` | `vae_INT8_ConvRot` | 2.42 GB |
-| `INT8_ConvRot` | [`dit_INT8_ConvRot`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/tree/main/SenseNova-Realita-V1.0-TensorCore/dit_INT8_ConvRot) | 19.28 GB |
-| `INT8_ConvRot+INT8_VAE` | `dit_INT8_ConvRot` + `vae_INT8_ConvRot` | 21.70 GB |
+| **`NVFP4+INT8_VAE`** | [`Realita-DiT-NVFP4.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-DiT-NVFP4.safetensors) + [`Realita-VAE-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-VAE-INT8-ConvRot.safetensors) | **13.26 GB** |
+| `NVFP4` | [`Realita-DiT-NVFP4.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-DiT-NVFP4.safetensors) | 10.84 GB |
+| `Q4_0+INT8_VAE` | [`Realita-VAE-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-VAE-INT8-ConvRot.safetensors) | 2.42 GB |
+| `INT8_ConvRot` | [`Realita-DiT-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-DiT-INT8-ConvRot.safetensors) | 19.28 GB |
+| `INT8_ConvRot+INT8_VAE` | [`Realita-DiT-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-DiT-INT8-ConvRot.safetensors) + [`Realita-VAE-INT8-ConvRot.safetensors`](https://huggingface.co/t8star/Comfy-SenseNova-Realita/resolve/main/SenseNova-Realita-V1.0-TensorCore/Realita-VAE-INT8-ConvRot.safetensors) | 21.70 GB |
 
-**Download**　Run this example in PowerShell with the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli) (`hf`) installed. Set `$models` to the parent of your existing base folder. For Studio, use its `models` directory. For other combinations, adjust the first two `--include` options using the table and keep the license, notice and [checksums](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/SHA256SUMS.txt). Reuse any complete packs you already have.
+NVFP4 requires Blackwell or newer. All five options need CUDA-enabled comfy-kitchen (tested with 0.2.43). Studio program updates leave the Python runtime unchanged. The base installer does not download TensorCore weights. Standard Q4_0, FP8 and portrait color stabilization work without them.
+
+**Single-file download**　Run this PowerShell example with the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli). Set `$models` to the download folder for your app. For Studio, for example, use `D:\Realita-Studio-Windows\models`. The command downloads the first row with the license, notice and [checksums](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/SHA256SUMS-single.txt). Adjust the first two `--include` options for other combinations.
+
+```powershell
+$models = "D:\ComfyUI\models\sensenova_realita"
+$tc = "SenseNova-Realita-V1.0-TensorCore"
+hf download t8star/Comfy-SenseNova-Realita --local-dir "$models" --include "$tc/Realita-DiT-NVFP4.safetensors" --include "$tc/Realita-VAE-INT8-ConvRot.safetensors" --include "$tc/LICENSE" --include "$tc/NOTICE" --include "$tc/SHA256SUMS-single.txt"
+```
+
+<details><summary>Stock v1.3.0 without the patch · download the two indexed packs instead</summary>
 
 ```powershell
 $models = "D:\ComfyUI\models\sensenova_realita"
@@ -85,14 +142,9 @@ $tc = "SenseNova-Realita-V1.0-TensorCore"
 hf download t8star/Comfy-SenseNova-Realita --local-dir "$models" --include "$tc/dit_NVFP4/*" --include "$tc/vae_INT8_ConvRot/*" --include "$tc/LICENSE" --include "$tc/NOTICE" --include "$tc/SHA256SUMS.txt"
 ```
 
-```text
-models/sensenova_realita/  (ComfyUI)  ·  models/  (Studio)
-├── SenseNova-Realita-V1.0/
-├── SenseNova-Realita-V1.0-GGUF/
-└── SenseNova-Realita-V1.0-TensorCore/
-    ├── dit_NVFP4/        (index.json + 00…49.safetensors)
-    └── vae_INT8_ConvRot/ (index.json + 00…35.safetensors)
-```
+Keep the two subfolders and all shards in each, including `index.json`. [Shard checksums](https://huggingface.co/t8star/Comfy-SenseNova-Realita/blob/main/SenseNova-Realita-V1.0-TensorCore/SHA256SUMS.txt)
+
+</details>
 
 **Enable**　In the ComfyUI model loader or Studio settings, select the existing `SenseNova-Realita-V1.0` base folder. Set `precision` to `NVFP4+INT8_VAE` manually and start with `resident_gib=-1`. Auto still prefers Q4_0. Selecting `turbo` alone leaves the precision unchanged. Check `weight_kernels` in the run report. Quantization can change the video and audio. Speed depends on GPU, VRAM and resolution, so compare short clips with the same inputs and seed.
 
